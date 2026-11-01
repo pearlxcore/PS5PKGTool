@@ -76,7 +76,45 @@ public static class Ps5DiskSpace
     /// <summary>True when the exception is the engine's insufficient-free-space failure.</summary>
     public static bool IsInsufficient(Exception exception) => exception is ProsperoInsufficientSpaceException;
 
+    /// <summary>Creates the engine's insufficient-space exception from a preflight result.</summary>
+    public static Exception Insufficient(Ps5DiskSpaceCheck check) =>
+        new ProsperoInsufficientSpaceException(check.Message, 0, 0, string.Empty);
+
     /// <summary>The engine's free-space message for an insufficient-space exception.</summary>
     public static string Describe(Exception exception) =>
         exception is ProsperoInsufficientSpaceException space ? space.Message : exception.Message;
+
+    /// <summary>
+    /// Measures the raw payload of a dump folder or image without throwing, optionally reporting the
+    /// number of files scanned so a long estimate still shows activity in the task UI.
+    /// </summary>
+    public static long EstimatePayloadBytes(string source, Action<long>? filesScanned = null,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            if (Directory.Exists(source))
+            {
+                long total = 0;
+                long files = 0;
+                foreach (string file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+                {
+                    total += new FileInfo(file).Length;
+                    files++;
+                    if ((files & 2047) == 0)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        filesScanned?.Invoke(files);
+                    }
+                }
+                filesScanned?.Invoke(files);
+                return total;
+            }
+            if (File.Exists(source)) return new FileInfo(source).Length;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+        return 0;
+    }
 }

@@ -1,0 +1,6 @@
+[submodule "extern/DarkUI"]
+	path = extern/DarkUI
+	url = https://github.com/pearlxcore/DarkUI.git
+[submodule "extern/ProsperoPkgTool"]
+	path = extern/ProsperoPkgTool
+	url = https://github.com/pearlxcore/ProsperoPkgTool.git

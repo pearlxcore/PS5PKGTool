@@ -63,6 +63,28 @@ public partial class MainForm
     private static string BuildBaseName(Ps5GameInfo game, string format) =>
         Ps5RenameFormatter.Expand(format, BuildRenameTokens(game), RenameFallbackName(game));
 
+    /// <summary>
+    /// Expands the Settings → Naming format for a Tools output suggestion, using the selected
+    /// library item's metadata. Falls back to the source name when the source is not in the library
+    /// or the format produces no usable name. The result is a base name; callers append the target
+    /// extension or folder suffix.
+    /// </summary>
+    private string SuggestedOutputBaseName(string sourcePath, string fallbackName)
+    {
+        Ps5GameInfo? game = _selectedGame is { } selected &&
+                            string.Equals(selected.RootPath, sourcePath, StringComparison.OrdinalIgnoreCase)
+            ? selected
+            : _games.FirstOrDefault(candidate =>
+                string.Equals(candidate.RootPath, sourcePath, StringComparison.OrdinalIgnoreCase));
+        if (game is null) return Ps5RenameFormatter.Sanitize(fallbackName);
+        string expanded = Ps5RenameFormatter.Expand(
+            RenameFormatOrDefault(_settings.RenameFormat), BuildRenameTokens(game), fallbackName);
+        if (string.IsNullOrWhiteSpace(expanded) || expanded.Contains('{') || expanded.Contains('}'))
+            expanded = Ps5RenameFormatter.Sanitize(fallbackName);
+        // Keep the final path comfortably below the Windows path limit after the extension is added.
+        return expanded.Length <= 180 ? expanded : expanded[..180].TrimEnd(' ', '.', '-', '_');
+    }
+
     private static string RenameFallbackName(Ps5GameInfo game)
     {
         string name = Path.GetFileNameWithoutExtension(game.RootPath);

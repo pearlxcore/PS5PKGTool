@@ -63,7 +63,7 @@ Every long action runs on the Tasks tab; the form only queues work and reports p
 - Read, verify, and extract debug PS5 packages (FPKG), including inner PFS browsing, trophies, activities, and PlayGo data.
 - Build a debug package from an unpacked dump or directly from an image. The Content ID is read from the source automatically and the passcode is configurable; an optional seed gives byte reproducible output.
 - Choose the builder: `LibProsperoPkg` (the default) or `ProsperoPkgTool`, the app's own internal FPKG builder, which is an alternative to LibProsperoPkg and is still experimental.
-- Build settings include inner compression (Auto - Kraken where it helps, Kraken forced, or Uncompressed), Kraken level and thread count, PlayGo chunk count (default 1), an SDK version override, and an optional workspace folder. Package type is APP; AC (additional content) is not supported yet.
+- Build settings include inner compression (Auto - Kraken where it helps, Kraken forced, or Uncompressed), Kraken level and thread count, PlayGo chunk count (default 1), an SDK version override, and an optional working directory. Package type is APP; AC (additional content) is not supported yet.
 - Convert a debug package to exFAT, FFPKG, or FFPFSC.
 - Retail packages are recognized but cannot be decoded without matching image key material. Only debug packages built with the default or a known passcode are fully readable.
 
@@ -74,10 +74,19 @@ Every long action runs on the Tasks tab; the form only queues work and reports p
 - Tasks are saved and restored between launches. A task that was running when the app closed comes back as interrupted and can be retried.
 - Each task shows a current step bar and an overall task step bar, for example Extract, Build, Verify.
 
+**Temporary files**
+
+- Package builds and image conversions use a working directory. Leave **Settings > Output & Defaults > Default working directory** blank to use the system temp folder (`%TEMP%`, usually on `C:`), or choose a folder on a drive with more room. The resolved path is shown in Settings and in the task details.
+- Both builders stage the inner image in the working directory. ProsperoPkgTool switches to a file-backed path above about 1 GiB, so the working directory drive needs roughly the source size plus headroom. The output package itself is written next to the selected output path.
+- Each build also stages its in-progress output in a hidden `.ps5pkgtool-<id>` folder beside the output file and removes it when the job finishes.
+- Both builders delete their working directory data when a job completes or is cancelled. If the app is closed or crashes mid-build, the next startup or build sweep removes the leftover scratch data, and **Settings > Output & Defaults > Clean up...** removes it immediately. Cleanup checks the working directory, the system temp folder (so leftovers from before you chose a custom working directory are found too), the output folders of your tasks (for interrupted `.ps5pkgtool-<id>` build folders) and the library/source folders (for interrupted DRM overlays). Files still in use are never removed. The Tasks context menu can open the working directory for the selected job.
+- Builds with a DRM override normally use a temporary hardlink overlay beside the dump. On drives without hardlink support (for example some network shares or exFAT), the app patches `sce_sys/param.json` in place with a backup instead, so it does not duplicate the whole dump.
+- The in-app log and the full log file live in `%LOCALAPPDATA%\PS5PKGTool\logs`.
+
 **Native Frameworks**
 
 - exFAT, UFS2/FFPKG, PFSC, and PFS are implemented in managed C#.
-- PS5 package reading, verification, extraction, and debug package creation use the clean room MIT engine ProsperoPkgTool as a managed library.
+- PS5 package reading, verification, extraction, and debug package creation use the clean room MIT engine ProsperoPkgTool, built from the pinned `extern/ProsperoPkgTool` submodule.
 - Kraken metadata is decoded through the bundled Oodle 2.9.10 decoder. See `THIRD_PARTY_NOTICES.md` for the Oodle license and redistribution restrictions.
 
 # Settings
@@ -87,7 +96,9 @@ Output & Defaults, File Operations, and Maintenance. Visual preferences apply wh
 library folders or Scan subfolders rescans when you save. Settings are saved before the dialog closes, so
 a save failure keeps your edits and offers Retry. Import validates the file and shows what will change;
 export leaves the debug passcode out unless you ask for it; Reset restores preference defaults but keeps
-your folders, sources, recent folders and saved views.
+your folders, sources, recent folders and saved views. The Naming format is also used to suggest Tools
+output file and folder names; the source name is used when the item is not in the library or no title
+metadata is available.
 
 # How To Build A Debug Package
 
@@ -97,7 +108,7 @@ your folders, sources, recent folders and saved views.
 4. Pick a **builder**:
    - `LibProsperoPkg` - the default third-party builder.
    - `ProsperoPkgTool` - the app's own internal FPKG builder, offered as an alternative to LibProsperoPkg. It is **still experimental**; see the note below.
-5. Optionally tick **Advanced options** to set compression (Auto / Kraken / Uncompressed), Kraken level and thread count, PlayGo chunks, package type, an SDK version override, a workspace folder, DRM handling, and fake-sign / right.sprx injection.
+5. Optionally tick **Advanced options** to set compression (Auto / Kraken / Uncompressed), Kraken level and thread count, PlayGo chunks, package type, an SDK version override, a working directory, DRM handling, and fake-sign / right.sprx injection.
 6. Run. Free disk space is checked before the build starts, the package is written to the output path, and progress is shown stage by stage on the Tasks tab.
 
 > **Note:** ProsperoPkgTool is the app's own internal package builder, provided alongside LibProsperoPkg. It is still experimental - output has been validated on PC but not on jailbroken PS5 hardware. Keep originals and verify any produced package before relying on it.
@@ -110,16 +121,35 @@ The release build is self-contained and includes the .NET runtime, so nothing el
 
 # Building from source
 
-Building from source also needs the [DarkUI](https://github.com/pearlxcore/DarkUI) project. Clone it next to this repository (same parent folder, folder named `DarkUI`) so the project reference resolves:
+Source builds need Git and the .NET 10 SDK. DarkUI and ProsperoPkgTool are pinned git submodules
+under `extern/`. Clone with submodules and run the build script:
 
 ```
-git clone https://github.com/pearlxcore/DarkUI
-git clone https://github.com/pearlxcore/PS5PKGTool
+git clone --recurse-submodules https://github.com/pearlxcore/PS5PKGTool
+cd PS5PKGTool
+.\build.ps1
 ```
 
-Then build with the .NET 10 SDK.
+If the repository was cloned without submodules, initialize them first:
+
+```
+git submodule update --init --recursive
+.\build.ps1
+```
+
+`build.ps1` verifies the pinned DarkUI and ProsperoPkgTool commits, then builds the solution with the
+.NET 10 SDK. A GitHub ZIP download does not include submodule contents; the script clones the two
+dependencies into `extern/` when they are missing.
 
 # Build
+
+From a source checkout with submodules initialized, run:
+
+```
+.\build.ps1 -Configuration Release
+```
+
+Or, if you have already initialized the submodules, build the solution directly:
 
 ```
 dotnet build .\PS5PKGTool.slnx -c Release
@@ -145,6 +175,7 @@ The app is written to `PS5PKGTool\bin\Release\net10.0-windows\PS5 PKG Tool.exe`.
 # Credit
 
 - [Robin Perris](https://github.com/RobinPerris/DarkUI)
+- [pearlxcore](https://github.com/pearlxcore/ProsperoPkgTool) — ProsperoPkgTool clean-room engine
 - [SvenGDK](https://github.com/SvenGDK/LibProsperoPKG)
 - [PSBrew / Renan Barreto](https://github.com/PSBrew/MkPFS)
 - [kerrdec97](https://github.com/kerrdec97/ps5-exfat-builder)

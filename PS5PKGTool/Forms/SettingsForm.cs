@@ -22,16 +22,24 @@ public partial class SettingsForm : DarkUI.Forms.DarkForm
 
     private readonly string _originalTheme;
     private readonly Func<AppSettings, (bool Success, string? Error)>? _save;
+    private readonly Func<bool>? _isBusy;
+    private readonly Func<IEnumerable<string>>? _knownOutputDirectories;
+    private readonly Func<IEnumerable<string>>? _cleanupDirectories;
     private string _initialSignature = string.Empty;
     private bool _dirtyHooked;
     private bool _loading;
     private bool _syncingDensity;
     private bool _syncingRename;
 
-    public SettingsForm(AppSettings settings, Func<AppSettings, (bool Success, string? Error)>? save = null)
+    public SettingsForm(AppSettings settings, Func<AppSettings, (bool Success, string? Error)>? save = null,
+        Func<bool>? isBusy = null, Func<IEnumerable<string>>? knownOutputDirectories = null,
+        Func<IEnumerable<string>>? cleanupDirectories = null)
     {
         InitializeComponent();
         _save = save;
+        _isBusy = isBusy;
+        _knownOutputDirectories = knownOutputDirectories;
+        _cleanupDirectories = cleanupDirectories;
         Settings = AppSettingsNormalizer.Normalize(Clone(settings));
         _originalTheme = Settings.Theme;
 
@@ -159,7 +167,7 @@ public partial class SettingsForm : DarkUI.Forms.DarkForm
             return false;
         }
 
-        if (!TryValidateDirectory(txtWorkspace.Text, "workspace", out string? workspaceError))
+        if (!TryValidateDirectory(txtWorkspace.Text, "working directory", out string? workspaceError))
         {
             error = workspaceError;
             tabsSettings.SelectedTab = tabPaths;
@@ -207,13 +215,20 @@ public partial class SettingsForm : DarkUI.Forms.DarkForm
     /// </summary>
     private void UpdatePathFreeSpace()
     {
-        lblWorkspaceFree.Text = FreeSpaceText(txtWorkspace.Text);
+        string text = txtWorkspace.Text.Trim();
+        lblWorkspaceHint.Text = text.Length == 0
+            ? "Working directory for builds. Blank uses the system temp folder."
+            : "Working directory for image conversions and package builds.";
+        lblWorkspaceFree.Text = text.Length == 0
+            ? "System temp: " + Path.GetTempPath() + "  |  " + FreeSpaceText(null)
+            : FreeSpaceText(text);
     }
 
     private static string FreeSpaceText(string? path)
     {
         string value = (path ?? string.Empty).Trim();
-        if (value.Length == 0 || !Directory.Exists(value)) return string.Empty;
+        if (value.Length == 0) value = Path.GetTempPath();
+        if (!Directory.Exists(value)) return string.Empty;
         try
         {
             string? root = Path.GetPathRoot(Path.GetFullPath(value));
@@ -226,6 +241,38 @@ public partial class SettingsForm : DarkUI.Forms.DarkForm
         {
             return string.Empty;
         }
+    }
+
+    private void btnCleanWorkspace_Click(object? sender, EventArgs e)
+    {
+        if (_isBusy?.Invoke() == true)
+        {
+            AppDialog.ShowWarning("Stop the running task before cleaning the working directory.", "Clean working directory");
+            return;
+        }
+        string workspace = txtWorkspace.Text.Trim();
+        var outputs = new List<string?> { txtOutputDirectory.Text.Trim() };
+        if (_knownOutputDirectories is not null) outputs.AddRange(_knownOutputDirectories());
+        List<string> extras = _cleanupDirectories?.Invoke().ToList() ?? [];
+        WorkspaceCleanupResult preview = WorkspaceCleanup.CleanAll(workspace, outputs, DateTime.UtcNow,
+            dryRun: true, extraDirectories: extras);
+        if (preview.RemovedEntries == 0)
+        {
+            AppDialog.ShowInformation("No leftover working directory files were found.", "Clean working directory");
+            return;
+        }
+        if (AppDialog.ShowWarning(
+                $"Delete {preview.RemovedEntries:N0} leftover working directory item(s) and free about " +
+                $"{FormatBytes(preview.BytesFreed)}?\n\nChecked:\n" +
+                string.Join("\n", WorkspaceCleanup.ScanRoots(workspace, outputs).Concat(extras)),
+                "Clean working directory", DarkDialogButton.YesNo) != DialogResult.Yes)
+            return;
+        WorkspaceCleanupResult result = WorkspaceCleanup.CleanAll(workspace, outputs, DateTime.UtcNow,
+            log: Logger.Info, extraDirectories: extras);
+        UpdatePathFreeSpace();
+        AppDialog.ShowInformation(
+            $"Removed {result.RemovedEntries:N0} item(s), freeing about {FormatBytes(result.BytesFreed)}.",
+            "Clean working directory");
     }
 
     private static string FormatBytes(long value)
@@ -625,7 +672,7 @@ public partial class SettingsForm : DarkUI.Forms.DarkForm
         AppendChange(changes, "Hex page (KiB)", before.HexPageKb, after.HexPageKb);
         AppendChange(changes, "Thumbnail cache entries", before.ThumbnailCacheCount, after.ThumbnailCacheCount);
         AppendChange(changes, "Default output folder", before.OutputDirectory, after.OutputDirectory);
-        AppendChange(changes, "Default workspace folder", before.WorkspaceDirectory, after.WorkspaceDirectory);
+        AppendChange(changes, "Default working directory", before.WorkspaceDirectory, after.WorkspaceDirectory);
         AppendChange(changes, "Default builder", before.BuildBackend, after.BuildBackend);
         AppendChange(changes, "Debug passcode", Mask(before.DebugPasscode), Mask(after.DebugPasscode));
         AppendChange(changes, "Open output after success", before.OpenOutputAfterTask, after.OpenOutputAfterTask);

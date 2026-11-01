@@ -10,8 +10,8 @@
     <AssemblyName>PS5 PKG Tool</AssemblyName>
     <RootNamespace>PS5PKGTool</RootNamespace>
     <ApplicationIcon>icon.ico</ApplicationIcon>
-    <Version>1.3.0</Version>
-    <FileVersion>1.3.0.0</FileVersion>
+    <Version>1.3.1</Version>
+    <FileVersion>1.3.1.0</FileVersion>
     <Product>PS5 PKG Tool</Product>
     <Company>pearlxcore</Company>
     <Copyright>Copyright (c) pearlxcore</Copyright>
@@ -20,7 +20,7 @@
     <ProjectReference Include="..\PS5PKGTool.Core\PS5PKGTool.Core.csproj" />
     <ProjectReference Include="..\PS5PKGTool.Ffpfsc\PS5PKGTool.Ffpfsc.csproj" />
     <ProjectReference Include="..\PS5PKGTool.Ufs2\PS5PKGTool.Ufs2.csproj" />
-    <ProjectReference Include="..\..\DarkUI\DarkUI\DarkUI.csproj" />
+    <ProjectReference Include="..\extern\DarkUI\DarkUI\DarkUI.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="ThirdParty\Oodle\oo2core_9_win64.dll">

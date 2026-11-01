@@ -126,8 +126,10 @@ partial class MainForm
     private DarkUI.Controls.DarkProgressBar barTaskCurrent = null!;
     private DarkUI.Controls.DarkProgressBar barTaskOverall = null!;
     private DarkUI.Controls.DarkLabel lblTaskMessage = null!;
-    private DarkUI.Controls.DarkLabel lblTaskMeta = null!;
+    private TaskFactsView factsTask = null!;
     private DarkUI.Controls.DarkLabel lblTaskResult = null!;
+    private DarkUI.Controls.DarkLabel lblTaskTiming = null!;
+    private TaskStepStrip stripTaskSteps = null!;
     private DarkUI.Controls.DarkButton btnTaskDiagnostic = null!;
     private DarkUI.Controls.DarkContextMenu contextTasks = null!;
     private ToolStripMenuItem menuTaskStart = null!;
@@ -137,6 +139,7 @@ partial class MainForm
     private DarkUI.Controls.DarkToolStripSeparator menuTaskSeparator1 = null!;
     private ToolStripMenuItem menuTaskOpen = null!;
     private ToolStripMenuItem menuTaskShowSource = null!;
+    private ToolStripMenuItem menuTaskScratch = null!;
     private ToolStripMenuItem menuTaskReport = null!;
     private ToolStripMenuItem menuTaskClear = null!;
     private DarkUI.Controls.DarkTabControl tabsDetails = null!;
@@ -752,6 +755,7 @@ partial class MainForm
         menuTaskSeparator1 = new DarkUI.Controls.DarkToolStripSeparator();
         menuTaskOpen = new ToolStripMenuItem();
         menuTaskShowSource = new ToolStripMenuItem();
+        menuTaskScratch = new ToolStripMenuItem();
         menuTaskReport = new ToolStripMenuItem();
         menuTaskClear = new ToolStripMenuItem();
         splitTasksPane2 = new DarkUI.Controls.DarkSplitPane();
@@ -763,8 +767,10 @@ partial class MainForm
         lblTaskOverallCaption = new DarkUI.Controls.DarkLabel();
         barTaskOverall = new DarkUI.Controls.DarkProgressBar();
         lblTaskMessage = new DarkUI.Controls.DarkLabel();
-        lblTaskMeta = new DarkUI.Controls.DarkLabel();
+        factsTask = new TaskFactsView();
         lblTaskResult = new DarkUI.Controls.DarkLabel();
+        lblTaskTiming = new DarkUI.Controls.DarkLabel();
+        stripTaskSteps = new TaskStepStrip();
         btnTaskDiagnostic = new DarkUI.Controls.DarkButton();
         tabLog = new DarkUI.Controls.DarkTabPage();
         txtLogView = new DarkUI.Controls.DarkRichTextBox();
@@ -3604,7 +3610,7 @@ partial class MainForm
         lblWsExfat.Name = "lblWsExfat";
         lblWsExfat.Size = new Size(756, 15);
         lblWsExfat.TabIndex = 40;
-        lblWsExfat.Text = "Workspace: (set in Settings)";
+        lblWsExfat.Text = "Working directory: (set in Settings)";
         lblWsExfat.TextAlign = ContentAlignment.MiddleLeft;
         // 
         // tabTargetFfpkg
@@ -3738,7 +3744,7 @@ partial class MainForm
         lblWsFfpkg.Name = "lblWsFfpkg";
         lblWsFfpkg.Size = new Size(756, 15);
         lblWsFfpkg.TabIndex = 43;
-        lblWsFfpkg.Text = "Workspace: (set in Settings)";
+        lblWsFfpkg.Text = "Working directory: (set in Settings)";
         lblWsFfpkg.TextAlign = ContentAlignment.MiddleLeft;
         // 
         // tabTargetFfpfsc
@@ -3836,7 +3842,7 @@ partial class MainForm
         lblWsFfpfsc.Name = "lblWsFfpfsc";
         lblWsFfpfsc.Size = new Size(756, 15);
         lblWsFfpfsc.TabIndex = 46;
-        lblWsFfpfsc.Text = "Workspace: (set in Settings)";
+        lblWsFfpfsc.Text = "Working directory: (set in Settings)";
         lblWsFfpfsc.TextAlign = ContentAlignment.MiddleLeft;
         // 
         // tabTargetDebug
@@ -4053,7 +4059,7 @@ partial class MainForm
         lblImageTemp.Name = "lblImageTemp";
         lblImageTemp.Size = new Size(756, 15);
         lblImageTemp.TabIndex = 52;
-        lblImageTemp.Text = "Workspace: (set in Settings)";
+        lblImageTemp.Text = "Working directory: (set in Settings)";
         lblImageTemp.TextAlign = ContentAlignment.MiddleLeft;
         // 
         // lblImageDrm
@@ -4576,7 +4582,7 @@ partial class MainForm
         // 
         // contextTasks
         // 
-        contextTasks.Items.AddRange(new ToolStripItem[] { menuTaskStart, menuTaskCancel, menuTaskRetry, menuTaskRemove, menuTaskSeparator1, menuTaskOpen, menuTaskShowSource, menuTaskReport, menuTaskClear });
+        contextTasks.Items.AddRange(new ToolStripItem[] { menuTaskStart, menuTaskCancel, menuTaskRetry, menuTaskRemove, menuTaskSeparator1, menuTaskOpen, menuTaskShowSource, menuTaskScratch, menuTaskReport, menuTaskClear });
         contextTasks.Name = "contextTasks";
         contextTasks.Size = new Size(164, 187);
         contextTasks.Opening += contextTasks_Opening;
@@ -4642,7 +4648,16 @@ partial class MainForm
         menuTaskShowSource.Size = new Size(163, 22);
         menuTaskShowSource.Text = "Show Source";
         menuTaskShowSource.Click += btnTaskShowSource_Click;
-        // 
+        //
+        // menuTaskScratch
+        //
+        menuTaskScratch.BackColor = Color.FromArgb(60, 63, 65);
+        menuTaskScratch.ForeColor = Color.FromArgb(220, 220, 220);
+        menuTaskScratch.Name = "menuTaskScratch";
+        menuTaskScratch.Size = new Size(163, 22);
+        menuTaskScratch.Text = "Open Working Directory";
+        menuTaskScratch.Click += btnTaskScratch_Click;
+        //
         // menuTaskReport
         // 
         menuTaskReport.BackColor = Color.FromArgb(60, 63, 65);
@@ -4666,7 +4681,7 @@ partial class MainForm
         splitTasksPane2.Controls.Add(sectionTaskDetails);
         splitTasksPane2.Location = new Point(0, 168);
         splitTasksPane2.Name = "splitTasksPane2";
-        splitTasksPane2.Size = new Size(1370, 163);
+        splitTasksPane2.Size = new Size(1370, 250);
         splitTasksPane2.TabIndex = 1;
         // 
         // sectionTaskDetails
@@ -4677,33 +4692,37 @@ partial class MainForm
         sectionTaskDetails.Margin = new Padding(0);
         sectionTaskDetails.Name = "sectionTaskDetails";
         sectionTaskDetails.SectionHeader = "Task Details";
-        sectionTaskDetails.Size = new Size(1370, 163);
+        sectionTaskDetails.Size = new Size(1370, 250);
         sectionTaskDetails.TabIndex = 0;
         // 
         // taskDetailLayout
         // 
-        taskDetailLayout.ColumnCount = 2;
+        taskDetailLayout.ColumnCount = 3;
         taskDetailLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120F));
         taskDetailLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        taskDetailLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300F));
         taskDetailLayout.Controls.Add(lblTaskStage, 0, 0);
-        taskDetailLayout.Controls.Add(lblTaskCurrentCaption, 0, 1);
-        taskDetailLayout.Controls.Add(barTaskCurrent, 1, 1);
-        taskDetailLayout.Controls.Add(lblTaskOverallCaption, 0, 2);
-        taskDetailLayout.Controls.Add(barTaskOverall, 1, 2);
-        taskDetailLayout.Controls.Add(lblTaskMessage, 0, 3);
-        taskDetailLayout.Controls.Add(lblTaskMeta, 0, 4);
-        taskDetailLayout.Controls.Add(lblTaskResult, 0, 5);
-        taskDetailLayout.Controls.Add(btnTaskDiagnostic, 0, 6);
+        taskDetailLayout.Controls.Add(lblTaskTiming, 2, 0);
+        taskDetailLayout.Controls.Add(lblTaskOverallCaption, 0, 1);
+        taskDetailLayout.Controls.Add(barTaskOverall, 1, 1);
+        taskDetailLayout.Controls.Add(lblTaskCurrentCaption, 0, 2);
+        taskDetailLayout.Controls.Add(barTaskCurrent, 1, 2);
+        taskDetailLayout.Controls.Add(stripTaskSteps, 0, 3);
+        taskDetailLayout.Controls.Add(lblTaskMessage, 0, 4);
+        taskDetailLayout.Controls.Add(factsTask, 0, 5);
+        taskDetailLayout.Controls.Add(lblTaskResult, 0, 6);
+        taskDetailLayout.Controls.Add(btnTaskDiagnostic, 0, 7);
         taskDetailLayout.Dock = DockStyle.Fill;
         taskDetailLayout.Location = new Point(1, 25);
         taskDetailLayout.Name = "taskDetailLayout";
         taskDetailLayout.Padding = new Padding(10, 2, 10, 4);
-        taskDetailLayout.RowCount = 7;
-        taskDetailLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 20F));
+        taskDetailLayout.RowCount = 8;
+        taskDetailLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22F));
+        taskDetailLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22F));
         taskDetailLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22F));
         taskDetailLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22F));
         taskDetailLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 18F));
-        taskDetailLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+        taskDetailLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 58F));
         taskDetailLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 20F));
         taskDetailLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30F));
         taskDetailLayout.Size = new Size(1368, 137);
@@ -4712,6 +4731,7 @@ partial class MainForm
         // lblTaskStage
         // 
         taskDetailLayout.SetColumnSpan(lblTaskStage, 2);
+        lblTaskStage.AutoEllipsis = true;
         lblTaskStage.Dock = DockStyle.Fill;
         lblTaskStage.Location = new Point(13, 2);
         lblTaskStage.Name = "lblTaskStage";
@@ -4727,12 +4747,15 @@ partial class MainForm
         lblTaskCurrentCaption.Name = "lblTaskCurrentCaption";
         lblTaskCurrentCaption.Size = new Size(114, 22);
         lblTaskCurrentCaption.TabIndex = 1;
-        lblTaskCurrentCaption.Text = "Step progress";
+        lblTaskCurrentCaption.AutoEllipsis = true;
+        lblTaskCurrentCaption.Text = "Current step";
         lblTaskCurrentCaption.TextAlign = ContentAlignment.MiddleLeft;
         // 
         // barTaskCurrent
         // 
+        taskDetailLayout.SetColumnSpan(barTaskCurrent, 2);
         barTaskCurrent.Dock = DockStyle.Fill;
+        barTaskCurrent.Margin = new Padding(3, 4, 3, 4);
         barTaskCurrent.Location = new Point(133, 25);
         barTaskCurrent.Name = "barTaskCurrent";
         barTaskCurrent.Size = new Size(1222, 16);
@@ -4745,12 +4768,14 @@ partial class MainForm
         lblTaskOverallCaption.Name = "lblTaskOverallCaption";
         lblTaskOverallCaption.Size = new Size(114, 22);
         lblTaskOverallCaption.TabIndex = 3;
-        lblTaskOverallCaption.Text = "Task steps";
+        lblTaskOverallCaption.Text = "Overall";
         lblTaskOverallCaption.TextAlign = ContentAlignment.MiddleLeft;
         // 
         // barTaskOverall
         // 
+        taskDetailLayout.SetColumnSpan(barTaskOverall, 2);
         barTaskOverall.Dock = DockStyle.Fill;
+        barTaskOverall.Margin = new Padding(3, 4, 3, 4);
         barTaskOverall.Location = new Point(133, 47);
         barTaskOverall.Name = "barTaskOverall";
         barTaskOverall.Size = new Size(1222, 16);
@@ -4759,7 +4784,7 @@ partial class MainForm
         // lblTaskMessage
         // 
         lblTaskMessage.AutoEllipsis = true;
-        taskDetailLayout.SetColumnSpan(lblTaskMessage, 2);
+        taskDetailLayout.SetColumnSpan(lblTaskMessage, 3);
         lblTaskMessage.Dock = DockStyle.Fill;
         lblTaskMessage.Location = new Point(13, 66);
         lblTaskMessage.Name = "lblTaskMessage";
@@ -4767,21 +4792,19 @@ partial class MainForm
         lblTaskMessage.TabIndex = 5;
         lblTaskMessage.TextAlign = ContentAlignment.MiddleLeft;
         // 
-        // lblTaskMeta
+        // factsTask
         // 
-        lblTaskMeta.AutoEllipsis = true;
-        taskDetailLayout.SetColumnSpan(lblTaskMeta, 2);
-        lblTaskMeta.Dock = DockStyle.Fill;
-        lblTaskMeta.Location = new Point(13, 84);
-        lblTaskMeta.Name = "lblTaskMeta";
-        lblTaskMeta.Size = new Size(1342, 1);
-        lblTaskMeta.TabIndex = 6;
-        lblTaskMeta.TextAlign = ContentAlignment.MiddleLeft;
+        factsTask.AccessibleName = "Task facts";
+        taskDetailLayout.SetColumnSpan(factsTask, 3);
+        factsTask.Dock = DockStyle.Fill;
+        factsTask.Margin = new Padding(3, 4, 3, 0);
+        factsTask.Name = "factsTask";
+        factsTask.TabIndex = 6;
         // 
         // lblTaskResult
         // 
         lblTaskResult.AutoEllipsis = true;
-        taskDetailLayout.SetColumnSpan(lblTaskResult, 2);
+        taskDetailLayout.SetColumnSpan(lblTaskResult, 3);
         lblTaskResult.Dock = DockStyle.Fill;
         lblTaskResult.Location = new Point(13, 85);
         lblTaskResult.Name = "lblTaskResult";
@@ -4789,9 +4812,26 @@ partial class MainForm
         lblTaskResult.TabIndex = 7;
         lblTaskResult.TextAlign = ContentAlignment.MiddleLeft;
         // 
-        // btnTaskDiagnostic
+        // lblTaskTiming
+        //
+        lblTaskTiming.AutoEllipsis = true;
+        lblTaskTiming.Dock = DockStyle.Fill;
+        lblTaskTiming.Name = "lblTaskTiming";
+        lblTaskTiming.TabIndex = 9;
+        lblTaskTiming.TextAlign = ContentAlignment.MiddleRight;
+        //
+        // stripTaskSteps
+        //
+        taskDetailLayout.SetColumnSpan(stripTaskSteps, 3);
+        stripTaskSteps.AccessibleName = "Task steps";
+        stripTaskSteps.Dock = DockStyle.Fill;
+        stripTaskSteps.Margin = new Padding(3, 2, 3, 2);
+        stripTaskSteps.Name = "stripTaskSteps";
+        stripTaskSteps.TabIndex = 10;
         // 
-        taskDetailLayout.SetColumnSpan(btnTaskDiagnostic, 2);
+        // btnTaskDiagnostic
+        //
+        taskDetailLayout.SetColumnSpan(btnTaskDiagnostic, 3);
         btnTaskDiagnostic.Location = new Point(13, 108);
         btnTaskDiagnostic.Name = "btnTaskDiagnostic";
         btnTaskDiagnostic.Size = new Size(160, 28);

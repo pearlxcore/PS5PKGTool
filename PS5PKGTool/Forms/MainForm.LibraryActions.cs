@@ -215,8 +215,10 @@ public partial class MainForm
         if (folderBrowserDialog.ShowDialog(this) != DialogResult.OK) return;
 
         string source = game.RootPath;
+        string fallback = Path.GetFileNameWithoutExtension(source);
+        string outputName = SuggestedOutputBaseName(source, fallback);
         string destination = FindAvailableDirectory(Path.Combine(folderBrowserDialog.SelectedPath,
-            MakeSafeFileName(Path.GetFileNameWithoutExtension(source))));
+            MakeSafeFileName(outputName)));
         string passcode = string.IsNullOrEmpty(_settings.DebugPasscode)
             ? SonyDebugPackageCredentials.DefaultPasscode
             : _settings.DebugPasscode;

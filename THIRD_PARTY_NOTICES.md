@@ -6,8 +6,8 @@ components below are used under their own terms.
 ## ProsperoPkgTool
 
 The PS5 PKG (FIH/CNT/PFS/NAPS) reading, verification, extraction and debug-package creation
-implementation is provided by the clean-room MIT engine ProsperoPkgTool, consumed as a vendored
-managed library at `PS5PKGTool/ThirdParty/ProsperoPkgTool/ProsperoPkgTool.dll`.
+implementation is provided by the clean-room MIT engine ProsperoPkgTool, consumed as the pinned git
+submodule at `extern/ProsperoPkgTool` and built from source with the app.
 
 MIT License. Copyright (c) 2026 pearlxcore. No GPL, SDK, or decompiled code is included; the
 engine is a clean-room reimplementation validated against independent oracles.
@@ -37,8 +37,10 @@ License. Copyright (c) 2026, SvenGDK. The original copyright and license text ar
 
 ## DarkUI
 
-The user interface is built on DarkUI, licensed under the MIT License.
+The user interface is built on DarkUI, consumed as the pinned git submodule at `extern/DarkUI`,
+licensed under the MIT License.
 Copyright (c) 2017 Robin (Robin Perris). https://github.com/RobinPerris/DarkUI
+The maintained fork used here is https://github.com/pearlxcore/DarkUI.
 
 ## BCnEncoder.Net
 

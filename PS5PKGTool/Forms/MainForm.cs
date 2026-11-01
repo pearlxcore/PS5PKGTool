@@ -109,6 +109,98 @@ public partial class MainForm : DarkForm
 
     private static string AppVersion() => UpdateChecker.AppVersion();
 
+    /// <summary>
+    /// Output folders that may hold an interrupted <c>.ps5pkgtool-&lt;id&gt;</c> build folder: the
+    /// default output folder plus the folder of every task the queue remembers.
+    /// </summary>
+    private List<string> KnownOutputDirectories()
+    {
+        var directories = new List<string>();
+        if (!string.IsNullOrWhiteSpace(_settings.OutputDirectory)) directories.Add(_settings.OutputDirectory);
+        foreach (QueuedPackageTask task in _taskQueue.Tasks)
+        {
+            if (string.IsNullOrWhiteSpace(task.OutputPath)) continue;
+            try
+            {
+                string? directory = Path.GetDirectoryName(Path.GetFullPath(task.OutputPath));
+                if (!string.IsNullOrEmpty(directory)) directories.Add(directory);
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+            }
+        }
+        return directories;
+    }
+
+    /// <summary>Sweeps working directory data left by a crashed build without blocking startup.</summary>
+    private void StartWorkspaceCleanup()
+    {
+        // A restored queued task may start as soon as the queue is created. Never sweep folders that
+        // an active task may be using; the pre-build pass cleans before the next job starts.
+        if (_taskQueue.Tasks.Any(task => task.Status is PackageTaskStatus.Running or PackageTaskStatus.Queued
+                or PackageTaskStatus.Cancelling))
+            return;
+        string workspace = _settings.WorkspaceDirectory;
+        List<string> outputs = KnownOutputDirectories();
+        List<string> extra = KnownCleanupDirectories();
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                WorkspaceCleanupResult result = WorkspaceCleanup.CleanAll(
+                    workspace, outputs, DateTime.UtcNow, log: Logger.Info, extraDirectories: extra);
+                if (result.RemovedEntries > 0)
+                {
+                    Logger.Info($"Working directory cleanup removed {result.RemovedEntries:N0} stale " +
+                        $"item(s), freeing {result.BytesFreed:N0} bytes.");
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("Working directory cleanup failed: " + ex.Message);
+            }
+        });
+    }
+
+    /// <summary>
+    /// Folders that can hold an interrupted DRM overlay: library roots, the parent of every known
+    /// source, and the parent of every task source. Duplicates are removed.
+    /// </summary>
+    private List<string> KnownCleanupDirectories()
+    {
+        var directories = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Add(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return;
+            try
+            {
+                string full = Path.GetFullPath(path.Trim());
+                if (seen.Add(full)) directories.Add(full);
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+            }
+        }
+        void AddParent(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return;
+            try
+            {
+                string trimmed = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                Add(Path.GetDirectoryName(trimmed));
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+            }
+        }
+        foreach (string folder in _settings.LibraryFolders) Add(folder);
+        foreach (Ps5GameInfo game in _games) AddParent(game.RootPath);
+        foreach (string source in _settings.ManualSources) AddParent(source);
+        foreach (QueuedPackageTask task in _taskQueue.Tasks) AddParent(task.SourcePath);
+        return directories;
+    }
+
     private async void MainForm_Shown(object? sender, EventArgs e)
     {
         // Manually added sources are kept even when offline; they are only removed on an explicit action.
@@ -132,6 +224,7 @@ public partial class MainForm : DarkForm
         _games = configured.OrderBy(game => game.Title, StringComparer.CurrentCultureIgnoreCase).ToList();
         _stateStore.SaveManifest(_games);
         Logger.Info($"Loaded cached library: {_games.Count:N0} game(s).");
+        StartWorkspaceCleanup();
         ApplyFilter();
         int missing = _games.Count(game => !SourceExists(game));
         if (_games.Count == 0)
@@ -586,7 +679,10 @@ public partial class MainForm : DarkForm
     private async void Settings_Click(object? sender, EventArgs e)
     {
         // The dialog persists the draft itself, so "Save" only closes after the file is written.
-        using var form = new SettingsForm(_settings, SaveSettingsFromDialog);
+        using var form = new SettingsForm(_settings, SaveSettingsFromDialog,
+            () => _taskQueue.Tasks.Any(task =>
+                task.Status is PackageTaskStatus.Running or PackageTaskStatus.Cancelling),
+            KnownOutputDirectories, KnownCleanupDirectories);
         if (form.ShowDialog(this) != DialogResult.OK) return;
 
         AppSettings previous = _settings;

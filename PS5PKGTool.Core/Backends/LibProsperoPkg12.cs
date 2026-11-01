@@ -21,6 +21,8 @@ internal sealed class LibProsperoPkg12BuildRequest
     public int KrakenThreads { get; init; }
     public string? TempDirectory { get; init; }
     public Action<string>? Log { get; init; }
+    /// <summary>Passed to the library, which checks it throughout the build so Cancel stops it promptly.</summary>
+    public CancellationToken CancellationToken { get; init; }
 }
 
 /// <summary>
@@ -65,6 +67,9 @@ internal static class LibProsperoPkg12
         }));
         Set(options, "KrakenCompressionLevel", request.KrakenLevel);
         Set(options, "KrakenMaxDegreeOfParallelism", request.KrakenThreads);
+        // Without this the library never sees a cancel request and the task stays on "Cancelling"
+        // until the whole build finishes.
+        Set(options, "CancellationToken", request.CancellationToken);
 
         Action<string> log = message => request.Log?.Invoke(message);
         object result;

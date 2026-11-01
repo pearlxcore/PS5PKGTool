@@ -14,9 +14,6 @@
     <ProjectReference Include="..\PS5PKGTool.Ufs2\PS5PKGTool.Ufs2.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <Reference Include="ProsperoPkgTool">
-      <HintPath>..\PS5PKGTool\ThirdParty\ProsperoPkgTool\ProsperoPkgTool.dll</HintPath>
-      <Private>true</Private>
-    </Reference>
+    <ProjectReference Include="..\extern\ProsperoPkgTool\ProsperoPkgTool\ProsperoPkgTool.csproj" />
   </ItemGroup>
 </Project>

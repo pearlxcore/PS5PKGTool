@@ -84,7 +84,9 @@ public sealed class LppBackend : IPackageBackend
 
         SonyDebugPackageCredentials credentials =
             SonyDebugPackageCredentials.Create(options.ContentId, options.Passcode);
-        (long sourceBytes, int sourceFiles) = MeasureTree(source);
+        progress?.Report(new SonyDebugPackageProgress(
+            "Reading source folder", 0, 0, Path.GetFileName(source)));
+        (long sourceBytes, int sourceFiles) = MeasureTree(source, progress, cancellationToken);
 
         progress?.Report(new SonyDebugPackageProgress(
             "Building (LibProsperoPkg)", 0, 0, Path.GetFileName(source)));
@@ -105,7 +107,7 @@ public sealed class LppBackend : IPackageBackend
         string produced;
         try
         {
-            var translator = new LppProgressTranslator(progress);
+            var translator = new LppProgressTranslator(progress, sourceBytes);
             produced = LibProsperoPkg12.Build(new LibProsperoPkg12BuildRequest
             {
                 SourceFolder = buildSource,
@@ -120,6 +122,7 @@ public sealed class LppBackend : IPackageBackend
                 KrakenLevel = options.KrakenLevel,
                 KrakenThreads = options.KrakenThreads,
                 TempDirectory = options.TempDirectory,
+                CancellationToken = cancellationToken,
                 Log = message =>
                 {
                     options.Log?.Invoke(message);
@@ -171,7 +174,8 @@ public sealed class LppBackend : IPackageBackend
         };
     }
 
-    private static (long Bytes, int Files) MeasureTree(string root)
+    private static (long Bytes, int Files) MeasureTree(string root,
+        IProgress<SonyDebugPackageProgress>? progress, CancellationToken cancellationToken = default)
     {
         long bytes = 0;
         int files = 0;
@@ -179,7 +183,15 @@ public sealed class LppBackend : IPackageBackend
         {
             bytes += new FileInfo(path).Length;
             files++;
+            if ((files & 2047) == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                progress?.Report(new SonyDebugPackageProgress(
+                    "Reading source folder", files, 0, $"{files:N0} files scanned"));
+            }
         }
+        progress?.Report(new SonyDebugPackageProgress(
+            "Reading source folder", files, 0, $"{files:N0} files scanned"));
         return (bytes, files);
     }
 
@@ -252,7 +264,17 @@ public sealed class LppBackend : IPackageBackend
         string overlay = Path.Combine(parent, ".ps5pkgtool-drm-" + Guid.NewGuid().ToString("N"));
         try
         {
-            MirrorTree(source, overlay);
+            if (!MirrorTree(source, overlay))
+            {
+                // Hardlinks are the point of the overlay: they cost no extra space and keep the
+                // source dump untouched. On network shares, exFAT and other filesystems without
+                // hardlink support, copying the whole dump would silently consume multi-GB. Use the
+                // existing in-place patch with crash recovery instead.
+                TryDeleteDirectory(overlay);
+                options.Log?.Invoke(
+                    "Linked build overlay is unavailable on this drive; applying the DRM override in place with crash recovery instead.");
+                return null;
+            }
             string overlayParam = Path.Combine(overlay, Path.GetRelativePath(source, paramPath));
             File.Delete(overlayParam);
             File.WriteAllBytes(overlayParam, updated);
@@ -269,18 +291,25 @@ public sealed class LppBackend : IPackageBackend
         }
     }
 
-    private static void MirrorTree(string source, string target)
+    /// <summary>
+    /// Mirrors a dump with hardlinks. Returns false as soon as a link cannot be created, so the
+    /// caller can fall back to an in-place patch instead of duplicating the entire dump.
+    /// </summary>
+    private static bool MirrorTree(string source, string target)
     {
         Directory.CreateDirectory(target);
         foreach (string directory in Directory.EnumerateDirectories(source))
-            MirrorTree(directory, Path.Combine(target, Path.GetFileName(directory)));
+        {
+            if (!MirrorTree(directory, Path.Combine(target, Path.GetFileName(directory))))
+                return false;
+        }
         foreach (string file in Directory.EnumerateFiles(source))
         {
             string destination = Path.Combine(target, Path.GetFileName(file));
-            if (CreateHardLink(destination, file, IntPtr.Zero))
-                continue;
-            File.Copy(file, destination); // different volume or a filesystem without hardlinks
+            if (!CreateHardLink(destination, file, IntPtr.Zero))
+                return false;
         }
+        return true;
     }
 
     private static void TryDeleteDirectory(string path)
@@ -331,14 +360,23 @@ public sealed class LppBackend : IPackageBackend
 
         private static readonly Regex StageRegex = new(@"\[stage\s+(\d+)/\d+\]", RegexOptions.Compiled);
         private static readonly Regex PercentRegex = new(@"(?:data\s+|:\s+)(\d{1,3})%", RegexOptions.Compiled);
+        // Per-file progress inside a stage, e.g. "Kraken level 7:  50% of /Media/big.assets". It is not the
+        // stage's progress, so it must not move the step bar.
+        private static readonly Regex PerFilePercentRegex = new(@"\d{1,3}%\s+of\s", RegexOptions.Compiled);
+        private static readonly Regex ScanRegex = new(
+            @"scanning source:\s*([\d,]+)\s*files,\s*([\d,]+)\s*bytes",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private readonly IProgress<SonyDebugPackageProgress>? _progress;
+        private readonly long _sourceBytes;
         private string _stage = StageNames[0];
+        private string _lastScanDetail = string.Empty;
         private int _percent = -1;
 
-        public LppProgressTranslator(IProgress<SonyDebugPackageProgress>? progress)
+        public LppProgressTranslator(IProgress<SonyDebugPackageProgress>? progress, long sourceBytes)
         {
             _progress = progress;
+            _sourceBytes = sourceBytes;
             _progress?.Report(new SonyDebugPackageProgress(_stage, 0, 100, string.Empty));
         }
 
@@ -346,6 +384,26 @@ public sealed class LppBackend : IPackageBackend
         {
             if (_progress is null || string.IsNullOrEmpty(line))
                 return;
+
+            // LibProsperoPkg's source-tree scan is silent apart from a periodic count line. Turn that
+            // into a real percentage so a large dump does not sit at 0% for the whole scan.
+            Match scan = ScanRegex.Match(line);
+            if (scan.Success && string.Equals(_stage, StageNames[0], StringComparison.Ordinal) &&
+                TryParseCount(scan.Groups[1].Value, out long files) &&
+                TryParseCount(scan.Groups[2].Value, out long bytes))
+            {
+                int scannedPercent = _sourceBytes > 0
+                    ? Math.Clamp((int)Math.Min(100d, bytes * 100d / _sourceBytes), 0, 100)
+                    : 0;
+                string detail = $"{files:N0} files scanned";
+                if (!string.Equals(detail, _lastScanDetail, StringComparison.Ordinal))
+                {
+                    _lastScanDetail = detail;
+                    _percent = scannedPercent;
+                    _progress.Report(new SonyDebugPackageProgress(StageNames[0], scannedPercent, 100, detail));
+                }
+                return;
+            }
 
             bool stageChanged = false;
             Match stage = StageRegex.Match(line);
@@ -361,8 +419,8 @@ public sealed class LppBackend : IPackageBackend
                 _stage = StageNames[0];
             }
 
-            int percent = _percent < 0 ? 0 : _percent;
-            Match match = PercentRegex.Match(line);
+            int percent = stageChanged ? 0 : (_percent < 0 ? 0 : _percent);
+            Match match = PerFilePercentRegex.IsMatch(line) ? Match.Empty : PercentRegex.Match(line);
             if (match.Success && int.TryParse(match.Groups[1].Value, out int parsed))
                 percent = Math.Clamp(parsed, 0, 100);
             else if (line.Contains("complete", StringComparison.OrdinalIgnoreCase))
@@ -373,5 +431,8 @@ public sealed class LppBackend : IPackageBackend
             _percent = percent;
             _progress.Report(new SonyDebugPackageProgress(_stage, percent, 100, string.Empty));
         }
+
+        private static bool TryParseCount(string text, out long value) =>
+            long.TryParse(text.Replace(",", string.Empty), out value);
     }
 }

@@ -106,7 +106,7 @@ public sealed class Ps5DumpLocator
     }
 
     /// <summary>
-    /// True for a directory the application itself creates as scratch space: image/convert staging
+    /// True for a directory the application itself creates as working directory space: image/convert staging
     /// (<c>PS5PKGTool-image-&lt;guid&gt;</c>, <c>PS5PKGTool\pkg-image</c>, <c>PS5PKGTool\convert</c>),
     /// exFAT/FFPKG edit workspaces (<c>.PS5PKGTool-exfat-edit-*</c>, <c>.PS5PKGTool-ffpkg-edit-*</c>)
     /// and preview output. When the workspace sits inside a library folder these would otherwise be

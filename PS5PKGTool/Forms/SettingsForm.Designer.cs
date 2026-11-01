@@ -67,6 +67,7 @@ partial class SettingsForm
     private DarkUI.Controls.DarkLabel lblWorkspace = null!;
     private DarkUI.Controls.DarkTextBox txtWorkspace = null!;
     private DarkUI.Controls.DarkButton btnBrowseWorkspace = null!;
+    private DarkUI.Controls.DarkButton btnCleanWorkspace = null!;
     private DarkUI.Controls.DarkLabel lblWorkspaceHint = null!;
     private DarkUI.Controls.DarkLabel lblWorkspaceFree = null!;
     private DarkUI.Controls.DarkLabel lblDefaultBackend = null!;
@@ -168,6 +169,7 @@ partial class SettingsForm
         lblWorkspace = new DarkUI.Controls.DarkLabel();
         txtWorkspace = new DarkUI.Controls.DarkTextBox();
         btnBrowseWorkspace = new DarkUI.Controls.DarkButton();
+        btnCleanWorkspace = new DarkUI.Controls.DarkButton();
         lblWorkspaceHint = new DarkUI.Controls.DarkLabel();
         lblWorkspaceFree = new DarkUI.Controls.DarkLabel();
         lblDefaultBackend = new DarkUI.Controls.DarkLabel();
@@ -516,7 +518,7 @@ partial class SettingsForm
         lblNamingInfo.Name = "lblNamingInfo";
         lblNamingInfo.Size = new Size(656, 15);
         lblNamingInfo.TabIndex = 0;
-        lblNamingInfo.Text = "Default format used by the custom rename option.";
+        lblNamingInfo.Text = "Default format for the custom rename option and suggested Tools output names.";
         // 
         // lblRenameFormat
         // 
@@ -699,6 +701,7 @@ partial class SettingsForm
         tabPaths.Controls.Add(lblWorkspace);
         tabPaths.Controls.Add(txtWorkspace);
         tabPaths.Controls.Add(btnBrowseWorkspace);
+        tabPaths.Controls.Add(btnCleanWorkspace);
         tabPaths.Controls.Add(lblWorkspaceHint);
         tabPaths.Controls.Add(lblWorkspaceFree);
         tabPaths.Controls.Add(lblDefaultBackend);
@@ -753,7 +756,7 @@ partial class SettingsForm
         lblWorkspace.Name = "lblWorkspace";
         lblWorkspace.Size = new Size(170, 15);
         lblWorkspace.TabIndex = 4;
-        lblWorkspace.Text = "Default workspace folder";
+        lblWorkspace.Text = "Default working directory";
         // 
         // txtWorkspace
         // 
@@ -771,20 +774,29 @@ partial class SettingsForm
         btnBrowseWorkspace.Text = "Browse...";
         btnBrowseWorkspace.Click += btnBrowseWorkspace_Click;
         txtWorkspace.TextChanged += txtWorkspace_TextChanged;
-        // 
+        //
+        // btnCleanWorkspace
+        //
+        btnCleanWorkspace.Location = new Point(584, 108);
+        btnCleanWorkspace.Name = "btnCleanWorkspace";
+        btnCleanWorkspace.Size = new Size(80, 26);
+        btnCleanWorkspace.TabIndex = 20;
+        btnCleanWorkspace.Text = "Clean up...";
+        btnCleanWorkspace.Click += btnCleanWorkspace_Click;
+        //
         // lblWorkspaceHint
         // 
         lblWorkspaceHint.Location = new Point(196, 112);
         lblWorkspaceHint.Name = "lblWorkspaceHint";
-        lblWorkspaceHint.Size = new Size(470, 15);
+        lblWorkspaceHint.Size = new Size(380, 15);
         lblWorkspaceHint.TabIndex = 7;
-        lblWorkspaceHint.Text = "Scratch folder for image conversions and package builds. Blank uses the system temp folder.";
+        lblWorkspaceHint.Text = "Working directory for image conversions and package builds. Blank uses the system temp folder.";
         // 
         // lblWorkspaceFree
         // 
         lblWorkspaceFree.Location = new Point(196, 130);
         lblWorkspaceFree.Name = "lblWorkspaceFree";
-        lblWorkspaceFree.Size = new Size(470, 15);
+        lblWorkspaceFree.Size = new Size(380, 15);
         // 
         // lblDefaultBackend
         // 

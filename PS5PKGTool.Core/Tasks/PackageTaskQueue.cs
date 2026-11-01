@@ -350,7 +350,9 @@ public sealed class PackageTaskQueue : IAsyncDisposable
             task.Apply(PackageTaskStatus.Running, null, task.Progress with
             {
                 StagePercent = 1d,
-                Step = task.Progress.TotalSteps > 0 ? task.Progress.TotalSteps : task.Progress.Step
+                Step = task.Progress.TotalSteps > 0 ? task.Progress.TotalSteps : task.Progress.Step,
+                OverallFraction = task.Progress.TotalSteps > 1 ? 1d : -1d,
+                Indeterminate = false
             });
             task.Apply(PackageTaskStatus.Completed, "Completed");
         }

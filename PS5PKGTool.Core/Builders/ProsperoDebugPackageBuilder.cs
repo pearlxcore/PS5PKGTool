@@ -146,7 +146,7 @@ public static class ProsperoDebugPackageBuilder
 
         var log = new DebugPackageBuildLog
         {
-            Log = options.Log ?? (_ => { }),
+            Log = ProsperoBuildLogBridge.Wrap(options.Log, progress),
             Progress = new RelayProgress<ProsperoBuildProgress>(value =>
                 progress?.Report(new SonyDebugPackageProgress(
                     value.StageId is { } stage ? ProsperoBuildStages.Name(stage) : value.Stage,

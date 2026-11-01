@@ -402,11 +402,11 @@ public partial class MainForm
             if (imageSource)
             {
                 summary += lpp
-                    ? " · image source: extracted to a workspace, then built"
+                    ? " · image source: extracted to the working directory, then built"
                     : " · image source: built directly (no extract)";
             }
             if (lpp)
-                summary += " · LibProsperoPkg applies SDK, DRM, compression, Kraken, PlayGo and workspace; it does " +
+                summary += " · LibProsperoPkg applies SDK, DRM, compression, Kraken, PlayGo and working directory; it does " +
                     "not receive fake-sign or right.sprx, and Auto and Kraken (force) give the same result.";
             lblImageStatus.Text = summary;
         }
@@ -450,9 +450,10 @@ public partial class MainForm
     private void UpdateWorkspaceLabels()
     {
         string text = _settings.WorkspaceDirectory.Trim();
+        string resolved = text.Length == 0 ? Path.GetTempPath() : text;
         string display = text.Length == 0
-            ? "Workspace: system temp folder  (set in Settings)"
-            : "Workspace: " + text + "  (set in Settings)";
+            ? "Working directory: " + resolved + "  (system temp; set in Settings)"
+            : "Working directory: " + resolved + "  (set in Settings)";
         lblWsExfat.Text = display;
         lblWsFfpkg.Text = display;
         lblWsFfpfsc.Text = display;
@@ -464,12 +465,15 @@ public partial class MainForm
         TextBox box = ImageOutputBox();
         if (_imageSourcePath is null) { box.Clear(); return; }
         bool directory = Directory.Exists(_imageSourcePath);
-        string name = directory ? new DirectoryInfo(_imageSourcePath).Name : Path.GetFileNameWithoutExtension(_imageSourcePath);
+        string fallback = directory
+            ? new DirectoryInfo(_imageSourcePath).Name
+            : Path.GetFileNameWithoutExtension(_imageSourcePath);
+        string baseName = SuggestedOutputBaseName(_imageSourcePath, fallback);
         // The default output folder (when set and available) takes precedence for suggested outputs.
         string? parent = !string.IsNullOrWhiteSpace(_settings.OutputDirectory) && Directory.Exists(_settings.OutputDirectory)
             ? _settings.OutputDirectory
             : directory ? Directory.GetParent(_imageSourcePath)?.FullName : Path.GetDirectoryName(_imageSourcePath);
-        box.Text = Path.Combine(parent ?? _imageSourcePath, name + suffix);
+        box.Text = Path.Combine(parent ?? _imageSourcePath, baseName + suffix);
     }
 
 
@@ -543,6 +547,7 @@ public partial class MainForm
         Ps5ImageConversionTarget target = MapTarget(toolTarget);
         bool overwrite = ImageOverwriteBox().Checked;
         string? workspace = ImageWorkspace();
+        Logger.Info("Working directory: " + (workspace ?? Path.GetTempPath()));
 
 
         ExfatBuildOptions? exfatOptions = target == Ps5ImageConversionTarget.Ffpkg
@@ -610,6 +615,7 @@ public partial class MainForm
         FfpkgBuildOptions? ffpkgOptions, bool fromPackage, string? workspace,
         IProgress<PackageTaskProgress> progress, CancellationToken token)
     {
+        WorkspaceCleanup.CleanAll(workspace, null, DateTime.UtcNow, log: Logger.Info);
         var bridge = new Progress<Ps5ImageConversionProgress>(value =>
             progress.Report(new PackageTaskProgress(value.Stage, 0, 0, value.Completed, value.Total, 0, 0,
                 string.Empty)));
@@ -1146,6 +1152,7 @@ public partial class MainForm
         bool overwrite = ImageOverwriteBox().Checked;
         ulong? sdkVersionOverride = SelectedSdkOverride();
         string? tempDirectory = ImageWorkspace();
+        Logger.Info("Working directory: " + (tempDirectory ?? Path.GetTempPath()));
         if (ImagePackageTypeUnsupported())
         {
             AppDialog.ShowWarning("AC (additional content) packages are not supported yet. Choose APP.", "Build package");
@@ -1158,18 +1165,8 @@ public partial class MainForm
             chkImageFakeSign.Checked,
             chkImageRightSprx.Checked);
 
-        // Best-effort free-space preflight before a long build; the engine re-checks exactly and
-        // throws ProsperoInsufficientSpaceException, which the task failure path surfaces as a dialog.
-        Ps5DiskSpaceCheck space = Ps5DiskSpace.Check(EstimateBuildPayload(source), output, tempDirectory);
-        if (space.Status == Ps5DiskSpaceStatus.Insufficient)
-        {
-            AppDialog.ShowError("Not enough free disk space to build this package.\n\n" + space.Message +
-                "\n\nFree space, or choose a different workspace or output volume.", "Build package");
-            return;
-        }
-        if (space.Status == Ps5DiskSpaceStatus.NearLimit)
-            AppDialog.ShowWarning("Low free disk space for this build.\n\n" + space.Message, "Build package");
-
+        // The free-space estimate walks the whole dump, so it runs on the task worker (see
+        // BuildPackageFromSourceAsync) rather than blocking the UI before the job is queued.
         // Capture the backend now, not when the queued delegate runs: the worker must not read the
         // Builder combo (a UI control), and changing it after queueing must not change this job.
         IPackageBackend backend = SelectedBackend();
@@ -1197,25 +1194,6 @@ public partial class MainForm
                 : $"Package build {StatusText(task.Status).ToLowerInvariant()}.");
     }
 
-    private static long EstimateBuildPayload(string source)
-    {
-        try
-        {
-            if (Directory.Exists(source))
-            {
-                long total = 0;
-                foreach (string file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
-                    total += new FileInfo(file).Length;
-                return total;
-            }
-            if (File.Exists(source)) return new FileInfo(source).Length;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-        }
-        return 0;
-    }
-
     private readonly record struct ImageBuildSettings(Ps5InnerCompression Compression, int KrakenLevel,
         int KrakenThreads, int PlayGoChunks, string? DrmType, bool Deterministic, bool FakeSignModules,
         bool InjectRightSprx);
@@ -1237,6 +1215,12 @@ public partial class MainForm
         // can collide with the user's files.
         string outputDirectory = Path.GetDirectoryName(Path.GetFullPath(output)) ?? Directory.GetCurrentDirectory();
         Directory.CreateDirectory(outputDirectory);
+        // Sweep old interrupted job folders before creating this job's own private folder, so the
+        // cleanup can never remove the folder the current build is about to use.
+        string sourceParent = Path.GetDirectoryName(
+            Path.GetFullPath(source).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)) ?? string.Empty;
+        WorkspaceCleanup.CleanAll(tempDirectory, [outputDirectory], DateTime.UtcNow,
+            log: Logger.Info, extraDirectories: sourceParent.Length > 0 ? [sourceParent] : null);
         string jobDirectory = Path.Combine(outputDirectory, ".ps5pkgtool-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(jobDirectory);
         string partial = Path.Combine(jobDirectory, Path.GetFileName(output) + ".partial");
@@ -1258,7 +1242,8 @@ public partial class MainForm
         };
         var bridge = new Progress<SonyDebugPackageProgress>(value =>
             progress.Report(new PackageTaskProgress(value.Stage, 0, 0, value.CompletedBytes, value.TotalBytes,
-                0, 0, value.CurrentPath)));
+                0, 0, value.CurrentPath, -1,
+                value.TotalBytes == 0)));
         bool isDirectory = Directory.Exists(source);
         // LibProsperoPkg builds only from a folder, so an image source is extracted to a staging tree
         // first when that backend is selected. ProsperoPkgTool reads the image directly (no extract).
@@ -1272,6 +1257,15 @@ public partial class MainForm
         string? staging = null;
         try
         {
+            long estimatedPayload = Ps5DiskSpace.EstimatePayloadBytes(source, files =>
+                progress.Report(new PackageTaskProgress("Reading source folder", 0, 0, 0, 0,
+                    (int)Math.Min(files, int.MaxValue), 0, $"{files:N0} files scanned", -1, true)), token);
+            token.ThrowIfCancellationRequested();
+            Ps5DiskSpaceCheck preflight = Ps5DiskSpace.Check(estimatedPayload, output, tempDirectory);
+            if (preflight.Status == Ps5DiskSpaceStatus.Insufficient)
+                throw Ps5DiskSpace.Insufficient(preflight);
+            if (preflight.Status == Ps5DiskSpaceStatus.NearLimit)
+                Logger.Info("Low free disk space for this build. " + preflight.Message);
             string buildSource = source;
             if (stageFromImage)
             {
@@ -1289,7 +1283,7 @@ public partial class MainForm
                     string.IsNullOrWhiteSpace(tempDirectory) ? Path.GetTempPath() : tempDirectory,
                     "PS5PKGTool-image-" + Guid.NewGuid().ToString("N"));
                 Logger.Info("LibProsperoPkg: extracting " + Path.GetFileName(source) +
-                    " to a staging workspace before the build...");
+                    " to the working directory before the build...");
                 progress.Report(new PackageTaskProgress("Extract image", 0, 0, 0, rawBytes, 0, 0, Path.GetFileName(source)));
                 await ExtractImageToAsync(source, Ps5ImageFormatProbe.Detect(source), staging, progress, token)
                     .ConfigureAwait(false);
@@ -1322,7 +1316,12 @@ public partial class MainForm
             }
             // Verify the finished package with the one canonical reader before publishing, so a
             // package the application cannot read back is never presented as a successful build.
+            token.ThrowIfCancellationRequested();
+            progress.Report(new PackageTaskProgress("Verify package", 0, 0, 0, 0, 0, 0,
+                "Checking the built package"));
             VerifyBuiltPackage(partial, passcode, effective);
+            progress.Report(new PackageTaskProgress("Verify package", 0, 0, 0, 0, 1, 1,
+                "Package verified"));
             // Honor the requested overwrite policy at publication time too: a file that appeared
             // while the build ran must not be replaced unless the user asked to overwrite.
             token.ThrowIfCancellationRequested();

@@ -24,7 +24,9 @@ public readonly record struct PackageTaskProgress(
     int CurrentItem = 0,
     int TotalItems = 0,
     string CurrentFile = "",
-    double StagePercent = -1)
+    double StagePercent = -1,
+    bool Indeterminate = false,
+    double OverallFraction = -1)
 {
     public static readonly PackageTaskProgress Empty = new(string.Empty);
 
@@ -40,13 +42,16 @@ public readonly record struct PackageTaskProgress(
                     : 0d;
 
     /// <summary>
-    /// Fraction of the task completed: completed steps plus the current step's own fraction. Using
-    /// the within-step fraction (not just the step index) keeps the task bar advancing smoothly
-    /// instead of jumping to a step boundary and then sitting still.
+    /// Fraction of the task completed. When the step plan carries weights the tracker supplies
+    /// <see cref="OverallFraction"/> (completed steps' weight plus the current step's share), so a
+    /// one-second step does not count as much as a thirty-minute one. Otherwise every step counts
+    /// equally: completed steps plus the current step's own fraction.
     /// </summary>
-    public double TaskPercent => TotalSteps > 1
-        ? Math.Clamp((Step + OperationPercent) / TotalSteps, 0d, 1d)
-        : OperationPercent;
+    public double TaskPercent => OverallFraction >= 0
+        ? Math.Clamp(OverallFraction, 0d, 1d)
+        : TotalSteps > 1
+            ? Math.Clamp((Step + OperationPercent) / TotalSteps, 0d, 1d)
+            : OperationPercent;
 
     /// <summary>Backward-compatible alias for the current step percent.</summary>
     public double Percent => OperationPercent;
@@ -66,6 +71,12 @@ public sealed class PackageTaskStage
 
     public string Name { get; }
     public string[] Keywords { get; }
+
+    /// <summary>
+    /// Relative share of the task's total time this step usually takes (default 1). Only the ratio
+    /// between a plan's steps matters. Rough estimates are fine; they shape the overall bar and ETA.
+    /// </summary>
+    public double Weight { get; init; } = 1d;
 }
 
 /// <summary>Declarative step lists used to turn stage-relative reports into task step progress.</summary>
@@ -78,27 +89,28 @@ public static class PackageTaskPlans
 
     public static readonly PackageTaskStage[] ConvertImage =
     [
-        new("Extract", "extract", "reading"),
-        new("Build", "build", "creating", "writing"),
-        new("Verify", "verif", "check", "compar")
+        new("Extract", "extract", "reading") { Weight = 45 },
+        new("Build", "build", "creating", "writing") { Weight = 45 },
+        new("Verify", "verif", "check", "compar") { Weight = 10 }
     ];
 
     public static readonly PackageTaskStage[] ConvertPackage =
     [
-        new("Extract", "extract", "reading"),
-        new("Build", "build", "creating", "writing"),
-        new("Verify", "verif", "check", "compar")
+        new("Extract", "extract", "reading") { Weight = 45 },
+        new("Build", "build", "creating", "writing") { Weight = 45 },
+        new("Verify", "verif", "check", "compar") { Weight = 10 }
     ];
 
     /// <summary>Build package from an unpacked dump folder.</summary>
     public static readonly PackageTaskStage[] BuildPackageDump =
     [
-        new("Read source", "reading source folder"),
-        new("Inner image", "inner image"),
-        new("NAPS", "naps"),
-        new("Outer PFS", "outer pfs"),
-        new("CNT", "cnt"),
-        new("Finalize", "finaliz")
+        new("Read source", "reading source folder") { Weight = 2 },
+        new("Inner image", "inner image") { Weight = 50 },
+        new("NAPS", "naps") { Weight = 3 },
+        new("Outer PFS", "outer pfs") { Weight = 20 },
+        new("CNT", "cnt") { Weight = 22 },
+        new("Finalize", "finaliz") { Weight = 3 },
+        new("Verify", "verify", "check") { Weight = 3 }
     ];
 
     /// <summary>
@@ -107,14 +119,15 @@ public static class PackageTaskPlans
     /// </summary>
     public static readonly PackageTaskStage[] BuildPackageImage =
     [
-        new("Detect image", "detecting image format"),
+        new("Detect image", "detecting image format") { Weight = 1 },
         new("Read image", "reading image filesystem", "reading exfat", "reading ufs2", "reading ffpkg",
-            "reading ffpfsc", "reading pfs"),
-        new("Inner image", "inner image"),
-        new("NAPS", "naps"),
-        new("Outer PFS", "outer pfs"),
-        new("CNT", "cnt"),
-        new("Finalize", "finaliz")
+            "reading ffpfsc", "reading pfs") { Weight = 4 },
+        new("Inner image", "inner image") { Weight = 48 },
+        new("NAPS", "naps") { Weight = 3 },
+        new("Outer PFS", "outer pfs") { Weight = 20 },
+        new("CNT", "cnt") { Weight = 21 },
+        new("Finalize", "finaliz") { Weight = 3 },
+        new("Verify", "verify", "check") { Weight = 3 }
     ];
 
     /// <summary>
@@ -123,12 +136,13 @@ public static class PackageTaskPlans
     /// </summary>
     public static readonly PackageTaskStage[] BuildPackageImageLpp =
     [
-        new("Extract image", "extract", "reading exfat", "reading ufs2", "reading ffpkg", "reading ffpfsc"),
-        new("Inner image", "inner image"),
-        new("NAPS", "naps"),
-        new("Outer PFS", "outer pfs"),
-        new("CNT", "cnt"),
-        new("Finalize", "finaliz")
+        new("Extract image", "extract", "reading exfat", "reading ufs2", "reading ffpkg", "reading ffpfsc") { Weight = 25 },
+        new("Inner image", "inner image") { Weight = 38 },
+        new("NAPS", "naps") { Weight = 2 },
+        new("Outer PFS", "outer pfs") { Weight = 15 },
+        new("CNT", "cnt") { Weight = 17 },
+        new("Finalize", "finaliz") { Weight = 3 },
+        new("Verify", "verify", "check") { Weight = 3 }
     ];
 
     /// <summary>Selects the build-package step plan for a dump folder or an image file.</summary>
@@ -145,8 +159,8 @@ public static class PackageTaskPlans
 
     public static readonly PackageTaskStage[] BuildAndVerify =
     [
-        new("Build", "build", "creating", "writing"),
-        new("Verify", "verif", "check", "compar")
+        new("Build", "build", "creating", "writing") { Weight = 85 },
+        new("Verify", "verif", "check", "compar") { Weight = 15 }
     ];
 }
 
@@ -172,7 +186,33 @@ public sealed class PackageTaskProgressTracker : IProgress<PackageTaskProgress>
         int index = ResolveStage(value.Stage);
         int steps = _stages.Length > 0 ? _stages.Length : 1;
         int step = index < 0 ? 0 : index;
-        _sink.Report(value with { Step = step, TotalSteps = steps, StagePercent = stageFraction });
+        _sink.Report(value with
+        {
+            Step = step,
+            TotalSteps = steps,
+            StagePercent = stageFraction,
+            OverallFraction = OverallFraction(_stages, step, stageFraction)
+        });
+    }
+
+    /// <summary>
+    /// Weighted fraction of a plan completed when <paramref name="step"/> is
+    /// <paramref name="stepFraction"/> done. Returns -1 for a single-step plan (the step percent is
+    /// the task percent). Non-positive weights count as 1.
+    /// </summary>
+    public static double OverallFraction(IReadOnlyList<PackageTaskStage> plan, int step, double stepFraction)
+    {
+        if (plan.Count <= 1) return -1d;
+        double total = 0d, before = 0d;
+        for (int i = 0; i < plan.Count; i++)
+        {
+            double weight = plan[i].Weight > 0d ? plan[i].Weight : 1d;
+            total += weight;
+            if (i < step) before += weight;
+        }
+        if (step >= plan.Count) return 1d;
+        double current = plan[Math.Max(0, step)].Weight > 0d ? plan[Math.Max(0, step)].Weight : 1d;
+        return Math.Clamp((before + current * Math.Clamp(stepFraction, 0d, 1d)) / total, 0d, 1d);
     }
 
     private int ResolveStage(string raw)
@@ -237,6 +277,9 @@ public sealed class QueuedPackageTask
     public int Attempts { get; internal set; }
     public DateTime? StartedUtc { get; internal set; }
     public DateTime? CompletedUtc { get; internal set; }
+    /// <summary>When the last progress snapshot arrived. The UI uses this to distinguish a slow
+    /// single-file phase from a frozen task.</summary>
+    public DateTime? LastProgressUtc { get; internal set; }
 
     internal CancellationTokenSource? Cancellation { get; set; }
 
@@ -265,8 +308,16 @@ public sealed class QueuedPackageTask
     {
         Status = status;
         if (message is not null) Message = message;
-        if (progress is not null) Progress = progress.Value;
-        if (status == PackageTaskStatus.Running) StartedUtc ??= DateTime.UtcNow;
+        if (progress is not null)
+        {
+            Progress = progress.Value;
+            LastProgressUtc = DateTime.UtcNow;
+        }
+        if (status == PackageTaskStatus.Running)
+        {
+            StartedUtc ??= DateTime.UtcNow;
+            LastProgressUtc = DateTime.UtcNow;
+        }
         if (IsTerminal) CompletedUtc ??= DateTime.UtcNow;
         Changed?.Invoke(this, EventArgs.Empty);
     }

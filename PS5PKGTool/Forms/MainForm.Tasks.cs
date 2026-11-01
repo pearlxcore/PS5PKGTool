@@ -16,6 +16,9 @@ public partial class MainForm
 {
     private readonly PackageTaskQueue _taskQueue = new();
     private readonly System.Windows.Forms.Timer _taskRefreshTimer = new() { Interval = 250 };
+    // LibProsperoPkg reports whole percents only, so a large build can go several seconds between
+    // reports while still advancing; keep this well above that gap.
+    private static readonly TimeSpan TaskIdleThreshold = TimeSpan.FromSeconds(10);
     private bool _taskRefreshPending;
     private readonly HashSet<string> _notifiedTasks = new(StringComparer.Ordinal);
     private bool _autoFollowRunning = true;
@@ -26,11 +29,30 @@ public partial class MainForm
     private string _taskGridSignature = string.Empty;
     private string? _lastFollowedTaskId;
     private string? _pendingSelectTaskId;
+    private int _taskIdleRefreshTicks;
 
     private void InitializeTaskQueue()
     {
         _taskQueue.TasksChanged += TaskQueue_Changed;
-        _taskRefreshTimer.Tick += (_, _) => FlushTaskRefresh();
+        _taskRefreshTimer.Tick += (_, _) =>
+        {
+            // Progress reports can be minutes apart while one large file is written. Refresh the
+            // running task at least once a second so elapsed time and the working state stay live.
+            if (_taskQueue.Tasks.Any(task => task.Status is PackageTaskStatus.Running or PackageTaskStatus.Cancelling))
+            {
+                _taskIdleRefreshTicks++;
+                if (_taskIdleRefreshTicks >= 4)
+                {
+                    _taskIdleRefreshTicks = 0;
+                    _taskRefreshPending = true;
+                }
+            }
+            else
+            {
+                _taskIdleRefreshTicks = 0;
+            }
+            FlushTaskRefresh();
+        };
         _taskRefreshTimer.Start();
         _taskQueue.SetPersistencePath(TaskQueuePath());
         int restored = _taskQueue.RestoreFromDisk(RebuildTask);
@@ -177,7 +199,7 @@ public partial class MainForm
                     string message = Ps5DiskSpace.Describe(task.Failure);
                     RunOnUi(() => AppDialog.ShowError(
                         "Not enough free disk space to complete the build.\n\n" + message +
-                        "\n\nFree space, or choose a different workspace or output volume.",
+                        "\n\nFree space, or choose a different working directory or output drive.",
                         "Package build"));
                 }
                 break;
@@ -377,8 +399,13 @@ public partial class MainForm
     };
 
     /// <summary>Restores the remembered task list/details split and applies it when the tab is shown.</summary>
+    /// <summary>Height the Task Details pane needs to show its progress rows without clipping.</summary>
+    private const int MinTaskDetailsHeight = 250;
+
     private void InitializeTasksLayout()
     {
+        lblTaskStage.Font = new Font(lblTaskStage.Font, FontStyle.Bold);
+        factsTask.OpenRequested += (_, path) => OpenTaskFactPath(path);
         cboTaskFilter.Items.Clear();
         cboTaskFilter.Items.AddRange(["All", "Active", "Needs attention", "Finished"]);
         cboTaskFilter.SelectedIndex = 0;
@@ -411,7 +438,8 @@ public partial class MainForm
 
         int height = splitTasks.Height;
         if (height > 0 && _settings.TaskSplitterDistance > 0)
-            splitTasks.SetPanelSize(0, Math.Clamp(_settings.TaskSplitterDistance, 60, Math.Max(60, height - 64)));
+            splitTasks.SetPanelSize(0, Math.Clamp(_settings.TaskSplitterDistance, 60,
+                Math.Max(60, height - MinTaskDetailsHeight)));
     }
 
     /// <summary>1-based position among the waiting tasks, so a held queue is understandable.</summary>
@@ -449,6 +477,14 @@ public partial class MainForm
         lblTaskSummary.Text = $"{running} running   \u00B7   {waiting} waiting   \u00B7   {attention} needs attention{held}";
     }
 
+    /// <summary>
+    /// Fills the Task Details panel. Layout, top to bottom:
+    /// headline ("Running · step 2 of 6: Inner image") with elapsed / time left on the right;
+    /// "Overall" bar (whole task, weighted by how long each step usually takes); a bar for the
+    /// current step, captioned with that step's name; the step strip
+    /// ("✓ Read source › ● Inner image › ○ NAPS …"); what the builder is doing right now; then the
+    /// task's source/output facts and its result. Single-step tasks hide the overall bar and strip.
+    /// </summary>
     private void UpdateTaskDetails()
     {
         UpdateTaskControls();
@@ -456,49 +492,276 @@ public partial class MainForm
         if (task is null)
         {
             lblTaskStage.Text = "No task selected.";
-            barTaskCurrent.Value = 0;
-            barTaskOverall.Value = 0;
+            lblTaskTiming.Text = string.Empty;
+            SetMultiStepRowsVisible(true);
+            lblTaskCurrentCaption.Text = "Current step";
+            SetTaskBar(barTaskOverall, 0d, marquee: false);
+            SetTaskBar(barTaskCurrent, 0d, marquee: false);
+            stripTaskSteps.Clear();
             lblTaskMessage.Text = string.Empty;
-            lblTaskMeta.Text = string.Empty;
+            factsTask.Clear();
             lblTaskResult.Text = string.Empty;
             return;
         }
+
         PackageTaskProgress progress = task.Progress;
-        string stage = string.IsNullOrWhiteSpace(progress.Stage) ? task.DisplayName : progress.Stage;
-        string stepText = progress.TotalSteps > 0
-            ? $"Step {Math.Min(progress.Step + 1, progress.TotalSteps)} of {progress.TotalSteps}"
-            : string.Empty;
-        lblTaskStage.Text = stepText.Length > 0
-            ? $"{stepText}: {stage}  -  {StatusText(task.Status)}"
-            : $"{stage}  -  {StatusText(task.Status)}";
-        lblTaskCurrentCaption.Text = "Step progress";
-        barTaskCurrent.Value = Math.Clamp((int)Math.Round(progress.OperationPercent * 100d),
-            barTaskCurrent.Minimum, barTaskCurrent.Maximum);
-        lblTaskOverallCaption.Text = progress.TotalSteps > 1
-            ? $"Task steps ({Math.Min(progress.Step, progress.TotalSteps)}/{progress.TotalSteps})"
-            : "Task steps";
-        barTaskOverall.Value = Math.Clamp((int)Math.Round(TaskPercent(task) * 100d),
-            barTaskOverall.Minimum, barTaskOverall.Maximum);
-        string message = task.Message;
-        if (!string.IsNullOrWhiteSpace(progress.CurrentFile)) message = $"{message}  {progress.CurrentFile}";
-        lblTaskMessage.Text = message.Trim();
-        var parts = new List<string>();
-        if (task.Operation.Length > 0) parts.Add(task.Operation);
-        if (task.FormatRoute.Length > 0) parts.Add(task.FormatRoute);
-        if (task.SourcePath.Length > 0) parts.Add("From " + Path.GetFileName(task.SourcePath));
-        if (task.OutputPath.Length > 0) parts.Add("To " + Path.GetFileName(task.OutputPath));
-        parts.Add("Elapsed " + ElapsedText(task));
-        if (task.Attempts > 0) parts.Add($"Attempt {task.Attempts}");
-        // Requested builder and effective settings come from the captured configuration.
-        string requestedBackend = Get(ReadPayload(task.PersistencePayload), "backend");
-        if (requestedBackend.Length > 0)
-            parts.Add("Builder " + BackendRegistry.Get(requestedBackend).DisplayName + " (requested)");
-        if (task.StartedUtc is { } startedAt) parts.Add("Started " + startedAt.ToLocalTime().ToString("HH:mm:ss"));
-        if (task.CompletedUtc is { } endedAt) parts.Add("Ended " + endedAt.ToLocalTime().ToString("HH:mm:ss"));
-        if (EtaText(task) is { } eta) parts.Add(eta);
-        lblTaskMeta.Text = string.Join("   |   ", parts);
+        bool active = task.Status is PackageTaskStatus.Running or PackageTaskStatus.Cancelling;
+        bool idle = IsTaskIdle(task);
+        // A step that already reported a percentage keeps its bar while waiting for the next report;
+        // only a step with nothing measured yet (or an explicitly open-ended one) animates.
+        bool measured = progress.OperationPercent > 0d;
+        bool unmeasured = active && (progress.Indeterminate || (idle && !measured));
+
+        string[] steps = task.StagePlan.Select(stage => stage.Name).ToArray();
+        bool multiStep = steps.Length > 1;
+        int stepIndex = multiStep ? CurrentStepIndex(task) : -1;
+        string stepName = multiStep && stepIndex >= 0
+            ? steps[Math.Min(stepIndex, steps.Length - 1)]
+            : FirstNonEmpty(progress.Stage, task.Operation, task.DisplayName);
+
+        lblTaskStage.Text = HeadlineText(task, steps.Length, stepIndex, stepName);
+        lblTaskTiming.Text = TimingText(task);
+
+        SetMultiStepRowsVisible(multiStep);
+        if (multiStep)
+        {
+            double overall = TaskPercent(task);
+            SetTaskBar(barTaskOverall, task.Status == PackageTaskStatus.Queued ? 0d : overall,
+                marquee: unmeasured && overall <= 0d);
+            stripTaskSteps.SetSteps(steps, StripIndex(task, stepIndex, steps.Length), StripState(task));
+        }
+        else
+        {
+            stripTaskSteps.Clear();
+        }
+
+        lblTaskCurrentCaption.Text = multiStep ? stepName : "Progress";
+        double stepFraction = task.Status switch
+        {
+            PackageTaskStatus.Completed => 1d,
+            PackageTaskStatus.Queued => 0d,
+            _ => progress.OperationPercent
+        };
+        SetTaskBar(barTaskCurrent, stepFraction, marquee: unmeasured);
+
+        lblTaskMessage.Text = ActivityText(task, idle, measured);
+        (IReadOnlyList<TaskFact> leftFacts, IReadOnlyList<TaskFact> rightFacts) = TaskFacts(task);
+        factsTask.SetFacts(leftFacts, rightFacts);
         lblTaskResult.Text = ResultText(task);
     }
+
+    /// <summary>Shows or hides the Overall bar and the step strip (single-step tasks need neither).</summary>
+    private void SetMultiStepRowsVisible(bool visible)
+    {
+        float height = visible ? 22F : 0F;
+        if (taskDetailLayout.RowStyles[1].Height == height && barTaskOverall.Visible == visible) return;
+        taskDetailLayout.SuspendLayout();
+        taskDetailLayout.RowStyles[1].Height = height;
+        taskDetailLayout.RowStyles[3].Height = height;
+        lblTaskOverallCaption.Visible = visible;
+        barTaskOverall.Visible = visible;
+        stripTaskSteps.Visible = visible;
+        taskDetailLayout.ResumeLayout(true);
+    }
+
+    private static void SetTaskBar(DarkUI.Controls.DarkProgressBar bar, double fraction, bool marquee)
+    {
+        if (marquee)
+        {
+            if (bar.Style != ProgressBarStyle.Marquee) bar.Style = ProgressBarStyle.Marquee;
+            bar.MarqueeAnimationSpeed = 30;
+            return;
+        }
+        bar.MarqueeAnimationSpeed = 0;
+        if (bar.Style != ProgressBarStyle.Blocks) bar.Style = ProgressBarStyle.Blocks;
+        bar.Value = Math.Clamp((int)Math.Round(fraction * 100d), bar.Minimum, bar.Maximum);
+    }
+
+    /// <summary>
+    /// The plan step the task is on, or stopped at: 0-based, equal to the plan length once every
+    /// step is done, -1 when not started or unknown. A running task's reports carry the step; a task
+    /// restored from an earlier session only kept its last stage name, which is matched to the plan.
+    /// </summary>
+    private static int CurrentStepIndex(QueuedPackageTask task)
+    {
+        PackageTaskStage[] plan = task.StagePlan;
+        PackageTaskProgress progress = task.Progress;
+        if (task.Status == PackageTaskStatus.Completed) return plan.Length;
+        if (task.Status == PackageTaskStatus.Queued) return -1;
+        if (progress.TotalSteps == plan.Length && progress.TotalSteps > 0)
+            return Math.Clamp(progress.Step, 0, plan.Length);
+        if (!string.IsNullOrWhiteSpace(progress.Stage))
+        {
+            for (int i = plan.Length - 1; i >= 0; i--)
+            {
+                foreach (string keyword in plan[i].Keywords)
+                {
+                    if (progress.Stage.Contains(keyword, StringComparison.OrdinalIgnoreCase)) return i;
+                }
+            }
+        }
+        // Running but nothing reported yet: the first step is under way.
+        return task.Status is PackageTaskStatus.Running or PackageTaskStatus.Cancelling ? 0 : -1;
+    }
+
+    private static int StripIndex(QueuedPackageTask task, int stepIndex, int stepCount) => task.Status switch
+    {
+        PackageTaskStatus.Completed => stepCount,
+        PackageTaskStatus.Queued => -1,
+        _ => stepIndex
+    };
+
+    private static TaskStepState StripState(QueuedPackageTask task) => task.Status switch
+    {
+        PackageTaskStatus.Failed => TaskStepState.Failed,
+        PackageTaskStatus.Cancelled or PackageTaskStatus.Cancelling or PackageTaskStatus.Interrupted => TaskStepState.Stopped,
+        _ => TaskStepState.Current
+    };
+
+    /// <summary>One line saying what is happening, e.g. "Running  ·  step 2 of 6: Inner image".</summary>
+    private string HeadlineText(QueuedPackageTask task, int stepCount, int stepIndex, string stepName)
+    {
+        const string dot = "  \u00B7  ";
+        string where = stepCount > 1 && stepIndex >= 0 && stepIndex < stepCount
+            ? $"step {stepIndex + 1} of {stepCount}: {stepName}"
+            : stepName;
+        bool known = stepCount <= 1 || (stepIndex >= 0 && stepIndex < stepCount);
+        return task.Status switch
+        {
+            PackageTaskStatus.Queued => QueuePositionText(task) +
+                (_taskQueue.AutoStart ? dot + "waiting to start" : dot + "the queue is held"),
+            PackageTaskStatus.Running => "Running" + dot + where,
+            PackageTaskStatus.Cancelling => "Cancelling" + dot + where,
+            PackageTaskStatus.Completed => stepCount > 1 ? $"Completed{dot}all {stepCount} steps done" : "Completed",
+            PackageTaskStatus.Failed => "Failed" + (known ? dot + "at " + where : string.Empty),
+            PackageTaskStatus.Cancelled => "Cancelled" + (known ? dot + "at " + where : string.Empty),
+            PackageTaskStatus.Interrupted => "Interrupted" + (known ? dot + "at " + where : string.Empty) +
+                dot + "retry to run it again",
+            _ => StatusText(task.Status)
+        };
+    }
+
+    /// <summary>Right side of the headline: elapsed and time left while running, total time after.</summary>
+    private static string TimingText(QueuedPackageTask task)
+    {
+        const string dot = "  \u00B7  ";
+        switch (task.Status)
+        {
+            case PackageTaskStatus.Queued:
+                return string.Empty;
+            case PackageTaskStatus.Running:
+                string elapsed = "Elapsed " + ElapsedText(task);
+                return EtaText(task) is { } eta ? elapsed + dot + eta : elapsed + dot + "estimating time left\u2026";
+            case PackageTaskStatus.Cancelling:
+                return "Elapsed " + ElapsedText(task);
+            default:
+                return task.StartedUtc is null ? string.Empty : "Took " + ElapsedText(task);
+        }
+    }
+
+    /// <summary>
+    /// What the builder is doing right now (its own detail text, e.g. "20,000 files scanned"), or why
+    /// the bar is not moving. The queue's "Starting…" is dropped as soon as real progress arrives.
+    /// Finished tasks show only a failure message here; the result line covers the rest.
+    /// </summary>
+    private static string ActivityText(QueuedPackageTask task, bool idle, bool measured)
+    {
+        PackageTaskProgress progress = task.Progress;
+        switch (task.Status)
+        {
+            case PackageTaskStatus.Failed:
+                return task.Message;
+            case PackageTaskStatus.Cancelling:
+                return "Cancelling\u2026 waiting for the current operation to stop.";
+            case PackageTaskStatus.Running:
+                break;
+            default:
+                return string.Empty;
+        }
+
+        // A task that has not reported yet carries a default snapshot whose strings are null.
+        string detail = (progress.CurrentFile ?? string.Empty).Trim();
+        if (detail.Length == 0 && string.IsNullOrWhiteSpace(progress.Stage)) detail = task.Message ?? string.Empty;
+        if (idle)
+        {
+            TimeSpan quiet = DateTime.UtcNow - (task.LastProgressUtc ?? task.StartedUtc ?? task.CreatedUtc);
+            string note = measured
+                ? $"Still working; last progress update {FormatDuration(quiet)} ago."
+                : "Working\u2026 this step has not reported progress yet.";
+            detail = detail.Length > 0 ? detail + "  \u00B7  " + note : note;
+        }
+        return detail;
+    }
+
+    /// <summary>
+    /// The task's fixed facts, in two columns. Left: the paths (each opens in Explorer when
+    /// clicked). Right: what the task does, the builder, and when it ran.
+    /// </summary>
+    private static (IReadOnlyList<TaskFact> Left, IReadOnlyList<TaskFact> Right) TaskFacts(QueuedPackageTask task)
+    {
+        const string dot = "  \u00B7  ";
+        var left = new List<TaskFact>();
+        if (task.SourcePath.Length > 0) left.Add(new TaskFact("Source", task.SourcePath, task.SourcePath));
+        if (task.OutputPath.Length > 0) left.Add(new TaskFact("Output", task.OutputPath, task.OutputPath));
+        if (ScratchPathFor(task) is { } workingDirectory)
+            left.Add(new TaskFact("Working directory", workingDirectory, workingDirectory));
+
+        var right = new List<TaskFact>();
+        string route = task.SourceFormat.Length > 0 && task.TargetFormat.Length > 0
+            ? $"{task.SourceFormat} \u2192 {task.TargetFormat}"
+            : string.Empty;
+        string what = task.Operation.Length > 0 && route.Length > 0
+            ? task.Operation + dot + route
+            : FirstNonEmpty(task.Operation, route, task.DisplayName);
+        right.Add(new TaskFact("Task", what));
+        string backend = Get(ReadPayload(task.PersistencePayload), "backend");
+        if (backend.Length > 0)
+        {
+            right.Add(new TaskFact("Builder", BackendRegistry.Get(backend).DisplayName, Tooltip:
+                "The builder chosen for this task. If it cannot lay out a title, the build switches to " +
+                "ProsperoPkgTool and says so in the log."));
+        }
+        else if (task.TargetQualifier.Length > 0)
+        {
+            right.Add(new TaskFact("Using", task.TargetQualifier));
+        }
+        string attempt = task.Attempts > 1 ? dot + $"attempt {task.Attempts}" : string.Empty;
+        if (task.StartedUtc is { } started)
+        {
+            right.Add(task.CompletedUtc is { } ended
+                ? new TaskFact("Ran", ClockText(started) + " \u2013 " + ClockText(ended) + attempt)
+                : new TaskFact("Started", ClockText(started) + attempt));
+        }
+        else
+        {
+            right.Add(new TaskFact("Added", ClockText(task.CreatedUtc)));
+        }
+        return (left, right);
+    }
+
+    /// <summary>Local time of day, with the date when it is not today.</summary>
+    private static string ClockText(DateTime utc)
+    {
+        DateTime local = utc.ToLocalTime();
+        return local.Date == DateTime.Today ? local.ToString("HH:mm:ss") : local.ToString("d MMM HH:mm:ss");
+    }
+
+    /// <summary>
+    /// Opens a path from the task facts. An output that does not exist yet opens its folder instead,
+    /// so the link is still useful while the build runs.
+    /// </summary>
+    private static void OpenTaskFactPath(string path)
+    {
+        if (!File.Exists(path) && !Directory.Exists(path) &&
+            Path.GetDirectoryName(path) is { Length: > 0 } folder && Directory.Exists(folder))
+        {
+            path = folder;
+        }
+        RevealPath(path, "Open");
+    }
+
+    private static string FirstNonEmpty(params string?[] values) =>
+        values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)) ?? string.Empty;
 
     /// <summary>
     /// The concrete outcome: what actually happened, whether an output exists, and (on failure or
@@ -547,9 +810,25 @@ public partial class MainForm
         ShowTextReport("Task diagnostic", report);
     }
 
+    private static bool IsTaskIdle(QueuedPackageTask task) =>
+        (task.Status is PackageTaskStatus.Running or PackageTaskStatus.Cancelling) &&
+        DateTime.UtcNow - (task.LastProgressUtc ?? task.StartedUtc ?? task.CreatedUtc) >= TaskIdleThreshold;
+
     private static double TaskPercent(QueuedPackageTask task) => task.Status == PackageTaskStatus.Completed
         ? 1d
         : task.Progress.TaskPercent;
+
+    /// <summary>The working directory captured by a build/conversion, or null when the task does not use one.</summary>
+    private static string? ScratchPathFor(QueuedPackageTask task)
+    {
+        if (task.Type != PackageTaskTypes.ImageBuildPackage && task.Type != PackageTaskTypes.ImageConvert)
+            return null;
+        Dictionary<string, string> fields = ReadPayload(task.PersistencePayload);
+        if (fields.Count == 0) return null;
+        string key = task.Type == PackageTaskTypes.ImageBuildPackage ? "temp" : "workspace";
+        string value = Get(fields, key);
+        return value.Length > 0 ? value : Path.GetTempPath();
+    }
 
     /// <summary>
     /// The Stage column is cleared once a task finishes; the last stage is kept on the task itself so
@@ -574,12 +853,13 @@ public partial class MainForm
     private static string? EtaText(QueuedPackageTask task)
     {
         if (task.Status != PackageTaskStatus.Running || task.StartedUtc is null) return null;
+        if (task.Progress.Indeterminate) return null;
         double percent = task.Progress.TaskPercent;
         if (percent is <= 0.03d or >= 0.999d) return null;
         TimeSpan elapsed = DateTime.UtcNow - task.StartedUtc.Value;
         double totalSeconds = elapsed.TotalSeconds / percent;
         // Approximate only, and only while a measured fraction exists.
-        return "ETA ~" + FormatDuration(TimeSpan.FromSeconds(Math.Max(0d, totalSeconds - elapsed.TotalSeconds)));
+        return "~" + FormatDuration(TimeSpan.FromSeconds(Math.Max(0d, totalSeconds - elapsed.TotalSeconds))) + " left";
     }
 
     private static string FormatDuration(TimeSpan value)
@@ -659,6 +939,12 @@ public partial class MainForm
         RevealPath(task.SourcePath, "Show source");
     }
 
+    private void btnTaskScratch_Click(object? sender, EventArgs e)
+    {
+        if (SelectedTask() is not { } task || ScratchPathFor(task) is not { } scratch) return;
+        RevealPath(scratch, "Open working directory");
+    }
+
     private void btnTaskReport_Click(object? sender, EventArgs e)
     {
         if (SelectedTask() is not { } task) return;
@@ -719,6 +1005,7 @@ public partial class MainForm
         if (task.FormatRoute.Length > 0) report.AppendLine("Route: " + task.FormatRoute);
         report.AppendLine("Source: " + task.SourcePath);
         if (task.OutputPath.Length > 0) report.AppendLine("Output: " + task.OutputPath);
+        if (ScratchPathFor(task) is { } scratch) report.AppendLine("Working directory: " + scratch);
 
         Dictionary<string, string> fields = ReadPayload(task.PersistencePayload);
         if (fields.Count > 0)
@@ -785,6 +1072,7 @@ public partial class MainForm
         menuTaskRemove.Enabled = btnTaskRemove.Enabled;
         menuTaskOpen.Enabled = btnTaskOpen.Enabled;
         menuTaskShowSource.Enabled = task is not null && task.SourcePath.Length > 0;
+        menuTaskScratch.Enabled = task is not null && ScratchPathFor(task) is not null;
         menuTaskReport.Enabled = task is not null;
         menuTaskClear.Enabled = btnTaskClear.Enabled;
     }
@@ -820,11 +1108,15 @@ public partial class MainForm
     private static string ProgressText(QueuedPackageTask task) =>
         task.IsTerminal || task.Status == PackageTaskStatus.Queued
             ? StatusText(task.Status)
-            : $"{TaskPercent(task) * 100d:N0}%";
+            : (task.Status is PackageTaskStatus.Running or PackageTaskStatus.Cancelling) &&
+              (task.Progress.Indeterminate || (IsTaskIdle(task) && task.Progress.OperationPercent <= 0d))
+                ? "working\u2026"
+                : $"{TaskPercent(task) * 100d:N0}%";
 
     private static IProgress<SonyDebugPackageProgress> AdaptSonyPkgProgress(IProgress<PackageTaskProgress> target) =>
         new Progress<SonyDebugPackageProgress>(value => target.Report(new PackageTaskProgress(
-            value.Stage, 0, 0, value.CompletedBytes, value.TotalBytes, 0, 0, value.CurrentPath)));
+            value.Stage, 0, 0, value.CompletedBytes, value.TotalBytes, 0, 0, value.CurrentPath, -1,
+            value.TotalBytes == 0)));
 
     private static IProgress<FfpfscProgress> AdaptFfpfscProgress(IProgress<PackageTaskProgress> target) =>
         new Progress<FfpfscProgress>(value => target.Report(new PackageTaskProgress(
