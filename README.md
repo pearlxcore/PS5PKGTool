@@ -65,6 +65,7 @@ Every long action runs on the Tasks tab; the form only queues work and reports p
 - Choose the builder: `LibProsperoPkg` (the default) or `ProsperoPkgTool`, the app's own internal FPKG builder, which is an alternative to LibProsperoPkg and is still experimental.
 - Build settings include inner compression (Auto - Kraken where it helps, Kraken forced, or Uncompressed), Kraken level and thread count, PlayGo chunk count (default 1), an SDK version override, and an optional working directory. Package type is APP; AC (additional content) is not supported yet.
 - Convert a debug package to exFAT, FFPKG, or FFPFSC.
+- Patch (LIH) packages are delta layers: extracting one requires the matching debug base package. The app uses the same content ID to find a matching library base or beside the patch, and asks for it when needed.
 - Retail packages are recognized but cannot be decoded without matching image key material. Only debug packages built with the default or a known passcode are fully readable.
 
 **Task Queue**

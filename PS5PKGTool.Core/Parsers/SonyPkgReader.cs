@@ -30,9 +30,11 @@ public sealed class SonyPkgReader
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    public SonyPkgSummary Read(string path) => Read(path, null);
+    public SonyPkgSummary Read(string path) => Read(path, null, null);
 
-    public SonyPkgSummary Read(string path, string? debugPasscode)
+    public SonyPkgSummary Read(string path, string? debugPasscode) => Read(path, debugPasscode, null);
+
+    public SonyPkgSummary Read(string path, string? debugPasscode, string? referencePackagePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         string fullPath = Path.GetFullPath(path);
@@ -52,7 +54,8 @@ public sealed class SonyPkgReader
             throw;
         }
 
-        SonyEnginePackageAccess access = SonyEnginePackageAccess.FromInspection(fullPath, inspection, debugPasscode);
+        SonyEnginePackageAccess access = SonyEnginePackageAccess.FromInspection(fullPath, inspection, debugPasscode,
+            referencePackagePath);
 
         return new SonyPkgSummary
         {
@@ -78,9 +81,10 @@ public sealed class SonyPkgReader
     }
 
     /// <summary>Returns the entry count the engine indexed inside the reconstructed inner image.</summary>
-    public int CountIndexedFiles(string path, string? debugPasscode = null)
+    public int CountIndexedFiles(string path, string? debugPasscode = null, string? referencePackagePath = null)
     {
-        using SonyEnginePackageAccess access = SonyEnginePackageAccess.Open(Path.GetFullPath(path), debugPasscode);
+        using SonyEnginePackageAccess access = SonyEnginePackageAccess.Open(Path.GetFullPath(path), debugPasscode,
+            referencePackagePath);
         return access.Files.Count();
     }
 

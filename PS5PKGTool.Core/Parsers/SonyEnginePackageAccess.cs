@@ -14,6 +14,7 @@ internal sealed class SonyEnginePackageAccess : IDisposable
 {
     private readonly string _passcode;
     private readonly string _contentId;
+    private readonly string? _referencePackagePath;
     private IReadOnlyList<ProsperoInnerPfsReader.Entry>? _entries;
     private ProsperoDecodedPackage? _decoded;
     private ProsperoFileBackedPackage? _fileBacked;
@@ -27,12 +28,13 @@ internal sealed class SonyEnginePackageAccess : IDisposable
     private readonly object _mountGate = new();
 
     private SonyEnginePackageAccess(string packagePath, ProsperoPackageInspection inspection, string? passcode,
-        string? contentId)
+        string? contentId, string? referencePackagePath = null)
     {
         PackagePath = packagePath;
         Inspection = inspection;
         _passcode = passcode ?? string.Empty;
         _contentId = contentId ?? string.Empty;
+        _referencePackagePath = string.IsNullOrWhiteSpace(referencePackagePath) ? null : referencePackagePath;
     }
 
     public string PackagePath { get; }
@@ -64,11 +66,12 @@ internal sealed class SonyEnginePackageAccess : IDisposable
     public IEnumerable<ProsperoInnerPfsReader.Entry> Files => Entries.Where(entry => !entry.IsDirectory);
 
     /// <summary>Parses the CNT/FIH metadata only. The inner image is decoded lazily on first use.</summary>
-    public static SonyEnginePackageAccess Open(string packagePath, string? passcode)
+    public static SonyEnginePackageAccess Open(string packagePath, string? passcode,
+        string? referencePackagePath = null)
     {
         string fullPath = Path.GetFullPath(packagePath);
         ProsperoPackageInspection inspection = ProsperoPackageReader.Read(fullPath);
-        return FromInspection(fullPath, inspection, passcode);
+        return FromInspection(fullPath, inspection, passcode, referencePackagePath);
     }
 
     /// <summary>
@@ -76,7 +79,8 @@ internal sealed class SonyEnginePackageAccess : IDisposable
     /// header/CNT is not parsed a second time during a scan.
     /// </summary>
     internal static SonyEnginePackageAccess FromInspection(string packagePath, ProsperoPackageInspection inspection,
-        string? passcode) => new(Path.GetFullPath(packagePath), inspection, passcode, inspection.Cnt.ContentId);
+        string? passcode, string? referencePackagePath = null) =>
+        new(Path.GetFullPath(packagePath), inspection, passcode, inspection.Cnt.ContentId, referencePackagePath);
 
     private void EnsureDecoded()
     {
@@ -102,7 +106,7 @@ internal sealed class SonyEnginePackageAccess : IDisposable
             }
             else
             {
-                _decoded = ProsperoPackageContent.Read(PackagePath, passcode);
+                _decoded = ProsperoPackageContent.Read(PackagePath, passcode, _referencePackagePath);
                 _entries = ProsperoInnerPfsReader.Enumerate(_decoded.Mount);
             }
         }

@@ -141,7 +141,7 @@ public partial class MainForm
         UpdateImageActionList();
         if (_imageSourceIsPackage && _imageSourcePackageKind != SonyPkgKind.FinalizedDebug)
             lblImageStatus.Text = _imageSourcePackageKind == SonyPkgKind.FinalizedPatch
-                ? "Patch package detected. Convert, Extract and Verify require a finalized debug (FPKG) package."
+                ? "Patch package detected. Extract requires the matching base game package."
                 : "Retail package detected. Convert, Extract and Verify require a debug (FPKG) package.";
         else if (!_imageSourceIsPackage)
             lblImageStatus.Text = "Select a source, then choose an action.";
@@ -196,6 +196,11 @@ public partial class MainForm
                 actions.Add(ImageActionConvert);
                 actions.Add(ImageActionExtract);
                 actions.Add(ImageActionVerify);
+            }
+            else if (_imageSourcePackageKind == SonyPkgKind.FinalizedPatch)
+            {
+                // A patch is a delta layer; extraction needs its matching base package.
+                actions.Add(ImageActionExtract);
             }
             return actions;
         }
@@ -747,20 +752,37 @@ public partial class MainForm
         }
         if (Directory.Exists(output)) output = FindAvailableDirectory(output);
         string passcode = ImagePasscode();
-        IPackageBackend engine = SelectedExtractBackend();
+        bool patch = _imageSourcePackageKind == SonyPkgKind.FinalizedPatch;
+        string? reference = null;
+        if (patch)
+        {
+            if (_selectedGame is not { } patchGame)
+            {
+                AppDialog.ShowWarning("Select the patch package from the library to identify its base game.",
+                    "Extract patch package");
+                return;
+            }
+            reference = SelectBasePackageForPatch(patchGame);
+            if (reference is null) return;
+        }
+        IPackageBackend engine = patch
+            ? BackendRegistry.Get(BackendRegistry.PptId)
+            : SelectedExtractBackend();
         SonyPackageExtractResult? outcome = null;
-        lblImageStatus.Text = "Queued: package extraction. See the Tasks tab.";
+        lblImageStatus.Text = patch
+            ? "Queued: patch extraction with its base package. See the Tasks tab."
+            : "Queued: package extraction. See the Tasks tab.";
         EnqueueTask(PackageTaskTypes.PackageExtract, $"Extract {Path.GetFileName(source)}",
             async (progress, token) =>
             {
                 outcome = await engine.ExtractAsync(source, output, passcode,
-                    AdaptSonyExtractProgress(progress), token).ConfigureAwait(false);
+                    AdaptSonyExtractProgress(progress), token, reference).ConfigureAwait(false);
             },
             sourcePath: source, outputPath: output,
-            operation: "Extract package", sourceFormat: "FPKG", targetFormat: "folder",
+            operation: "Extract package", sourceFormat: patch ? "Patch PKG" : "FPKG", targetFormat: "folder",
             stagePlan: PackageTaskPlans.Extract,
             payload: Payload(("source", source), ("output", output), ("kind", "sony"), ("passcode", passcode),
-                ("backend", engine.Id)),
+                ("backend", engine.Id), ("reference", reference)),
             onFinished: task => lblImageStatus.Text = task.Status == PackageTaskStatus.Completed && outcome is not null
                 ? $"Extracted {outcome.FileCount:N0} file(s) to {output}."
                 : $"Extraction {StatusText(task.Status).ToLowerInvariant()}.");

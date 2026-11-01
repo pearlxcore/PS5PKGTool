@@ -1441,11 +1441,13 @@ public partial class MainForm
         string output = Get(fields, "output");
         string kind = Get(fields, "kind");
         string passcode = Get(fields, "passcode");
+        string reference = Get(fields, "reference");
         if (source.Length == 0 || output.Length == 0) return null;
         return kind switch
         {
             "sony" => (progress, token) => ExtractBackend(Get(fields, "backend")).ExtractAsync(source, output,
-                passcode, AdaptSonyExtractProgress(progress), token),
+                passcode, AdaptSonyExtractProgress(progress), token,
+                reference.Length > 0 ? reference : null),
             "ffpfsc" => (progress, token) => FfpfscImage.ExtractAsync(source, output,
                 AdaptFfpfscProgress(progress), token),
             "ffpkg" => (progress, token) => Ufs2Operations.ExtractAsync(source, output,

@@ -42,6 +42,8 @@ public sealed class PptBackend : IPackageBackend
 
     public Task<SonyPackageExtractResult> ExtractAsync(string packagePath, string destination,
         string passcode = SonyDebugPackageCredentials.DefaultPasscode,
-        IProgress<SonyPackageExtractProgress>? progress = null, CancellationToken cancellationToken = default) =>
-        SonyPackageExtraction.ExtractAsync(packagePath, destination, passcode, progress, cancellationToken);
+        IProgress<SonyPackageExtractProgress>? progress = null, CancellationToken cancellationToken = default,
+        string? referencePackagePath = null) =>
+        SonyPackageExtraction.ExtractAsync(packagePath, destination, passcode, progress, cancellationToken,
+            referencePackagePath);
 }

@@ -222,20 +222,29 @@ public partial class MainForm
         string passcode = string.IsNullOrEmpty(_settings.DebugPasscode)
             ? SonyDebugPackageCredentials.DefaultPasscode
             : _settings.DebugPasscode;
-        IPackageBackend engine = ExtractBackend(_settings.ExtractBackend);
+        bool patch = game.Package?.Kind == SonyPkgKind.FinalizedPatch;
+        string? reference = null;
+        if (patch)
+        {
+            reference = SelectBasePackageForPatch(game);
+            if (reference is null) return;
+        }
+        IPackageBackend engine = patch
+            ? BackendRegistry.Get(BackendRegistry.PptId)
+            : ExtractBackend(_settings.ExtractBackend);
 
         SonyPackageExtractResult? outcome = null;
         EnqueueTask(PackageTaskTypes.PackageExtract, $"Extract {Path.GetFileName(source)}",
             async (progress, token) =>
             {
                 outcome = await engine.ExtractAsync(source, destination, passcode,
-                    AdaptSonyExtractProgress(progress), token).ConfigureAwait(false);
+                    AdaptSonyExtractProgress(progress), token, reference).ConfigureAwait(false);
             },
             sourcePath: source, outputPath: destination,
-            operation: "Extract package", sourceFormat: "FPKG", targetFormat: "folder",
+            operation: "Extract package", sourceFormat: patch ? "Patch PKG" : "FPKG", targetFormat: "folder",
             stagePlan: PackageTaskPlans.Extract,
             payload: Payload(("source", source), ("output", destination), ("kind", "sony"), ("passcode", passcode),
-                ("backend", engine.Id)),
+                ("backend", engine.Id), ("reference", reference)),
             onFinished: task =>
             {
                 if (task.Status == PackageTaskStatus.Completed && outcome is not null)

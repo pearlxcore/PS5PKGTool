@@ -34,8 +34,10 @@ public interface IPackageBackend
     SonyDebugPackageValidationResult Validate(string packagePath,
         string passcode = SonyDebugPackageCredentials.DefaultPasscode);
 
-    /// <summary>Extracts a package's filesystem to <paramref name="destination"/>.</summary>
+    /// <summary>Extracts a package's filesystem to <paramref name="destination"/>.
+    /// <paramref name="referencePackagePath"/> is required for a debug patch (LIH) package.</summary>
     Task<SonyPackageExtractResult> ExtractAsync(string packagePath, string destination,
         string passcode = SonyDebugPackageCredentials.DefaultPasscode,
-        IProgress<SonyPackageExtractProgress>? progress = null, CancellationToken cancellationToken = default);
+        IProgress<SonyPackageExtractProgress>? progress = null, CancellationToken cancellationToken = default,
+        string? referencePackagePath = null);
 }

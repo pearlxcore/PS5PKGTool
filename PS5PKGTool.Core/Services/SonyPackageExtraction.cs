@@ -16,12 +16,13 @@ public static class SonyPackageExtraction
 {
     public static async Task<SonyPackageExtractResult> ExtractAsync(string packagePath, string destination,
         string passcode = SonyDebugPackageCredentials.DefaultPasscode,
-        IProgress<SonyPackageExtractProgress>? progress = null, CancellationToken cancellationToken = default)
+        IProgress<SonyPackageExtractProgress>? progress = null, CancellationToken cancellationToken = default,
+        string? referencePackagePath = null)
     {
         string output = Path.GetFullPath(destination);
         if (Directory.Exists(output)) throw new IOException("The extraction destination already exists: " + output);
         string fullPackage = Path.GetFullPath(packagePath);
-        SonyPkgSummary package = new SonyPkgReader().Read(fullPackage, passcode);
+        SonyPkgSummary package = new SonyPkgReader().Read(fullPackage, passcode, referencePackagePath);
         var game = new Ps5GameInfo
         {
             SourceKind = Ps5SourceKind.SonyPackage,

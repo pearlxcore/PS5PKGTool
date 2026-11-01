@@ -60,8 +60,13 @@ public sealed class LppBackend : IPackageBackend
 
     public Task<SonyPackageExtractResult> ExtractAsync(string packagePath, string destination,
         string passcode = SonyDebugPackageCredentials.DefaultPasscode,
-        IProgress<SonyPackageExtractProgress>? progress = null, CancellationToken cancellationToken = default) =>
-        Task.Run(() =>
+        IProgress<SonyPackageExtractProgress>? progress = null, CancellationToken cancellationToken = default,
+        string? referencePackagePath = null)
+    {
+        if (!string.IsNullOrWhiteSpace(referencePackagePath))
+            throw new BackendNotSupportedException(BackendId,
+                "LibProsperoPkg cannot extract a patch package; use the ProsperoPkgTool backend with its base package.");
+        return Task.Run(() =>
         {
             cancellationToken.ThrowIfCancellationRequested();
             int files = LibProsperoPkg12.Extract(packagePath, destination, passcode);
@@ -72,6 +77,7 @@ public sealed class LppBackend : IPackageBackend
                 ExtractedBytes = 0,
             };
         }, cancellationToken);
+    }
 
     private static SonyDebugPackageBuildResult BuildFromDirectory(string sourceDirectory, string outputPath,
         SonyDebugPackageBuildOptions options, IProgress<SonyDebugPackageProgress>? progress,

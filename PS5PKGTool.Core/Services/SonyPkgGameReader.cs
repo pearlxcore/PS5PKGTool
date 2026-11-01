@@ -11,11 +11,13 @@ public sealed partial class SonyPkgGameReader
     private readonly SonyPkgReader _packageReader = new();
     private readonly Ps5ParamReader _paramReader = new();
 
-    public Ps5GameInfo Read(string packagePath)
+    public Ps5GameInfo Read(string packagePath) => Read(packagePath, null, null);
+
+    public Ps5GameInfo Read(string packagePath, string? debugPasscode, string? referencePackagePath = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(packagePath);
         string fullPath = Path.GetFullPath(packagePath);
-        SonyPkgSummary package = _packageReader.Read(fullPath);
+        SonyPkgSummary package = _packageReader.Read(fullPath, debugPasscode, referencePackagePath);
         DateTime lastWrite = File.GetLastWriteTimeUtc(fullPath);
         string inferredContentId = ExtractContentId(Path.GetFileNameWithoutExtension(fullPath));
         string effectiveContentId = string.IsNullOrWhiteSpace(package.ContentId)
