@@ -2,8 +2,8 @@ ProsperoPkgTool engine (clean-room reimplementation, MIT License)
 Copyright (c) 2026 pearlxcore
 
 Consumed by PS5PKGTool.Core as the git submodule at extern/ProsperoPkgTool.
-Pinned commit: 035c0e285e01d5596ec57991235c868423ff476d
-  fix: remove the fixed inner-PFS inode-count cap
+Pinned commit: 78af805900db67a24f74ccea025df94f33d612ec
+  feat: reconstruct debug LIH patches with file-backed reads
 Source: https://github.com/pearlxcore/ProsperoPkgTool
 Target: net10.0
 

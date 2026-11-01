@@ -101,7 +101,8 @@ internal sealed class SonyEnginePackageAccess : IDisposable
             if (ProsperoPackageContent.RequiresFileBacked(PackagePath, passcode))
             {
                 _usedFileBacked = true;
-                _fileBacked = ProsperoPackageContent.ReadFileBacked(PackagePath, passcode);
+                _fileBacked = ProsperoPackageContent.ReadFileBacked(PackagePath, passcode, false,
+                    _referencePackagePath);
                 _entries = _fileBacked.Entries;
             }
             else
@@ -332,7 +333,8 @@ internal sealed class SonyEnginePackageAccess : IDisposable
     }
 
     private ProsperoFileBackedPackage ReopenFileBacked() =>
-        ProsperoPackageContent.ReadFileBacked(PackagePath, _passcode.Length == 0 ? null : _passcode);
+        ProsperoPackageContent.ReadFileBacked(PackagePath, _passcode.Length == 0 ? null : _passcode, false,
+            _referencePackagePath);
 
     private void OnMountClosed()
     {
