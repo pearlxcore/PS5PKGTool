@@ -2,7 +2,7 @@ ProsperoPkgTool engine (clean-room reimplementation, MIT License)
 Copyright (c) 2026 pearlxcore
 
 Consumed by PS5PKGTool.Core as the git submodule at extern/ProsperoPkgTool.
-Pinned commit: 78af805900db67a24f74ccea025df94f33d612ec
+Pinned commit: 4d7bc421885875049f684a8e83b4a0abb8b1f7b2
   feat: reconstruct debug LIH patches with file-backed reads
 Source: https://github.com/pearlxcore/ProsperoPkgTool
 Target: net10.0
