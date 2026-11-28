@@ -11,6 +11,13 @@ public enum Ps5ImageConversionTarget
 
 public sealed record Ps5ImageConversionProgress(string Stage, long Completed, long Total);
 
+/// <summary>
+/// Space a conversion needs before it starts. <see cref="TreeBytes"/> is the extracted staging
+/// tree (zero when the conversion reads the source in place), and <see cref="OutputBytes"/> is the
+/// target image upper bound.
+/// </summary>
+public readonly record struct Ps5ImageConversionSpace(long TreeBytes, long OutputBytes, bool ExtractsTree);
+
 public sealed class Ps5ImageConversionResult
 {
     public required string OutputPath { get; init; }
@@ -52,6 +59,105 @@ public static class Ps5ImageConversionService
         (Ps5ImageFormat.Pfs, Ps5ImageConversionTarget.Ffpfsc) => true,
         _ => false
     };
+
+    /// <summary>
+    /// Estimates the space a conversion needs before it writes anything. The target image is
+    /// bounded by the uncompressed payload (exFAT/UFS2 add a little layout overhead; FFPFSC
+    /// compresses), and a staging tree is only needed when the source is an image that must be
+    /// extracted first. A directory source is read in place, and wrapping exFAT/UFS2 directly into
+    /// FFPFSC does not extract, so neither needs tree space. Returns false when the source is not
+    /// a recognised image; the caller then lets the conversion report its own error.
+    /// </summary>
+    public static bool TryEstimateSpace(string sourcePath, Ps5ImageConversionTarget target,
+        out Ps5ImageConversionSpace space, out string? error)
+    {
+        const long MiB = 1024L * 1024;
+        space = default;
+        error = null;
+        try
+        {
+            string sourceFull = Path.GetFullPath(sourcePath);
+            bool isDirectory = Directory.Exists(sourceFull);
+            if (!isDirectory && !File.Exists(sourceFull))
+            {
+                error = "The source no longer exists.";
+                return false;
+            }
+
+            if (isDirectory)
+            {
+                long payload = MeasureDirectory(sourceFull);
+                space = new Ps5ImageConversionSpace(0, payload + payload / 50 + 64 * MiB, ExtractsTree: false);
+                return true;
+            }
+
+            Ps5ImageFormat format = DetectSource(sourceFull);
+            long sourceLength = new FileInfo(sourceFull).Length;
+
+            // The convert path wraps these directly without extracting (see ConvertAsync).
+            if (target == Ps5ImageConversionTarget.Ffpfsc &&
+                format is Ps5ImageFormat.Exfat or Ps5ImageFormat.Ufs2)
+            {
+                space = new Ps5ImageConversionSpace(0, sourceLength + sourceLength / 20 + 16 * MiB,
+                    ExtractsTree: false);
+                return true;
+            }
+
+            if (format is not (Ps5ImageFormat.Exfat or Ps5ImageFormat.Ufs2 or Ps5ImageFormat.Pfs))
+            {
+                error = "The source is not a recognised PS5 image.";
+                return false;
+            }
+
+            long compressedPayload = MeasureImagePayload(sourceFull, format);
+            space = new Ps5ImageConversionSpace(
+                compressedPayload + 64 * MiB,
+                compressedPayload + compressedPayload / 50 + 64 * MiB,
+                ExtractsTree: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
+                                       NotSupportedException or PathTooLongException)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    private static long MeasureDirectory(string directory)
+    {
+        long total = 0;
+        foreach (string file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+        {
+            try { total += new FileInfo(file).Length; }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+        return total;
+    }
+
+    private static long MeasureImagePayload(string path, Ps5ImageFormat format)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20,
+            FileOptions.RandomAccess);
+        switch (format)
+        {
+            case Ps5ImageFormat.Exfat:
+                using (var volume = new ExfatVolume(stream, leaveOpen: true))
+                    return volume.Entries.Where(entry => !entry.IsDirectory).Sum(entry => entry.Size);
+            case Ps5ImageFormat.Ufs2:
+                using (var volume = new Ufs2Volume(stream, path, leaveOpen: true))
+                    return volume.Entries.Where(entry => !entry.IsDirectory && !entry.IsSymlink)
+                        .Sum(entry => entry.Size);
+            case Ps5ImageFormat.Pfs:
+                // A nested FFPFSC payload exposes either a plain tree or one packed inner image;
+                // both report their uncompressed sizes through Entries.
+                using (var volume = FfpfscVolume.Open(stream, path, leaveOpen: true))
+                    return volume.Entries.Where(entry => !entry.IsDirectory).Sum(entry => entry.Size);
+            default:
+                throw new InvalidDataException($"Unrecognised PS5 image format: {path}");
+        }
+    }
 
     public static async Task<Ps5ImageConversionResult> ConvertAsync(string sourcePath, string outputPath,
         Ps5ImageConversionTarget target, bool overwrite = false,

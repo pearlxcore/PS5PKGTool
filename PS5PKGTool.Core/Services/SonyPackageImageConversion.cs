@@ -48,7 +48,8 @@ public static class SonyPackageImageConversion
         {
             await ExtractCleanTreeAsync(game, tree, progress, cancellationToken).ConfigureAwait(false);
             return await Ps5ImageConversionService.ConvertAsync(tree, outputFull, target, overwrite, progress,
-                cancellationToken, exfatOptions, ffpfscOptions, ffpkgOptions).ConfigureAwait(false);
+                cancellationToken, exfatOptions, ffpfscOptions, ffpkgOptions,
+                tempDirectory: tempDirectory).ConfigureAwait(false);
         }
         finally
         {
@@ -56,6 +57,20 @@ public static class SonyPackageImageConversion
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
+    }
+
+    /// <summary>
+    /// Measures the uncompressed payload a package conversion will extract, used for the free-space
+    /// warning before a long conversion starts.
+    /// </summary>
+    public static long EstimatePayloadBytes(string packagePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(packagePath);
+        Ps5GameInfo game = new SonyPkgGameReader().Read(packagePath);
+        using IReadOnlyGameFileSystem files = GameFileSystem.Open(game);
+        return files.Files
+            .Where(file => file.RelativePath.Length > 0 && !ExcludedPaths.Contains(file.RelativePath))
+            .Sum(file => file.Size);
     }
 
     private static async Task ExtractCleanTreeAsync(Ps5GameInfo game, string tree,

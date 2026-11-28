@@ -194,13 +194,24 @@ public partial class MainForm
             case PackageTaskStatus.Failed:
                 Logger.Error($"Task failed: {task.DisplayName}: {task.Message}");
                 if (task.Failure is not null) Logger.Error(task.Failure.ToString());
+                string taskTitle = task.Type == PackageTaskTypes.ImageConvert ? "Conversion" : "Package build";
                 if (task.Failure is not null && Ps5DiskSpace.IsInsufficient(task.Failure))
                 {
                     string message = Ps5DiskSpace.Describe(task.Failure);
                     RunOnUi(() => AppDialog.ShowError(
-                        "Not enough free disk space to complete the build.\n\n" + message +
+                        "Not enough free disk space to complete the task.\n\n" + message +
                         "\n\nFree space, or choose a different working directory or output drive.",
-                        "Package build"));
+                        taskTitle));
+                }
+                else if (task.Failure is not null && Ps5DiskSpace.IsDiskFull(task.Failure))
+                {
+                    string workspace = ScratchPathFor(task) ?? "(unknown)";
+                    string output = task.OutputPath.Length > 0 ? "\nOutput: " + task.OutputPath : string.Empty;
+                    RunOnUi(() => AppDialog.ShowError(
+                        "The drive ran out of space while writing this task.\n\n" +
+                        "Working directory: " + workspace + output +
+                        "\n\nFree space, or choose a different working directory or output drive.",
+                        taskTitle));
                 }
                 break;
             case PackageTaskStatus.Cancelled:

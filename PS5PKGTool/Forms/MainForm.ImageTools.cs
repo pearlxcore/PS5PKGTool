@@ -465,6 +465,68 @@ public partial class MainForm
         lblImageTemp.Text = display;
     }
 
+    /// <summary>
+    /// Warns before a conversion starts when the working directory or the output drive cannot hold
+    /// the estimated staging tree and image. The estimate is advisory: the user may continue, and a
+    /// real disk-full failure is still reported by the task queue with the friendly message.
+    /// Returns false only when the user cancels.
+    /// </summary>
+    private async Task<bool> ConfirmConversionSpaceAsync(string source, string output,
+        Ps5ImageConversionTarget target, bool fromPackage, bool overwrite, string? workspace)
+    {
+        string previous = lblImageStatus.Text;
+        lblImageStatus.Text = "Checking free space...";
+        try
+        {
+            var result = await Task.Run(() =>
+            {
+                bool ok = Ps5ConversionSpaceEstimator.TryEstimate(source, target, fromPackage,
+                    out Ps5ConversionSpaceEstimate estimate, out string? error);
+                return (ok, estimate, error);
+            });
+            if (!result.ok)
+            {
+                if (!string.IsNullOrWhiteSpace(result.error))
+                    Logger.Info("Free-space estimate unavailable: " + result.error);
+                return true;
+            }
+
+            long outputBytes = result.estimate.OutputBytes;
+            if (overwrite && File.Exists(output))
+            {
+                try { outputBytes += new FileInfo(output).Length; }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+
+            Ps5DiskSpaceCheck check = Ps5DiskSpace.CheckConversion(result.estimate.TreeBytes, outputBytes,
+                output, workspace, result.estimate.ExtractsTree);
+            if (check.Status == Ps5DiskSpaceStatus.Ok) return true;
+
+            bool insufficient = check.Status == Ps5DiskSpaceStatus.Insufficient;
+            string message =
+                (insufficient
+                    ? "This conversion needs more space than is currently free.\n\n"
+                    : "This conversion is close to the free-space limit.\n\n") +
+                check.Message +
+                "\n\nIt may fail partway through. Free space, or set a different working directory in " +
+                "Settings > Output & Defaults, then try again.\n\nContinue anyway?";
+            return AppDialog.ShowWarning(message,
+                insufficient ? "Not enough free space" : "Low free space",
+                DarkDialogButton.YesNo) == DialogResult.Yes;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
+                                       NotSupportedException or PathTooLongException)
+        {
+            Logger.Info("Free-space estimate unavailable: " + ex.Message);
+            return true;
+        }
+        finally
+        {
+            lblImageStatus.Text = previous;
+        }
+    }
+
     private void SuggestImageOutput(string suffix)
     {
         TextBox box = ImageOutputBox();
@@ -534,7 +596,7 @@ public partial class MainForm
         lblImageStatus.Text = "Cancelling...";
     }
 
-    private void RunImageConvert()
+    private async void RunImageConvert()
     {
         string source = _imageSourcePath!;
         string output = ImageOutputBox().Text.Trim();
@@ -553,7 +615,6 @@ public partial class MainForm
         bool overwrite = ImageOverwriteBox().Checked;
         string? workspace = ImageWorkspace();
         Logger.Info("Working directory: " + (workspace ?? Path.GetTempPath()));
-
 
         ExfatBuildOptions? exfatOptions = target == Ps5ImageConversionTarget.Ffpkg
             ? null
@@ -588,6 +649,11 @@ public partial class MainForm
         }
 
         bool fromPackage = _imageSourceIsPackage;
+        if (!await ConfirmConversionSpaceAsync(source, output, target, fromPackage, overwrite, workspace))
+        {
+            lblImageStatus.Text = "Conversion cancelled.";
+            return;
+        }
         string sourceRoute = fromPackage ? "FPKG" : Directory.Exists(source) ? "dump" : ImageFormatLabel(source);
         string targetRoute = ImageTargetShortLabel(toolTarget);
         lblImageStatus.Text = fromPackage

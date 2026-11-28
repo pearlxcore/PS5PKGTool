@@ -24,7 +24,7 @@ public partial class MainForm
 
     private void menuLibraryConvertFfpfsc_Click(object? sender, EventArgs e) => ConvertSelectedImage(null);
 
-    private void ConvertSelectedImage(Ps5ImageConversionTarget? preferred)
+    private async void ConvertSelectedImage(Ps5ImageConversionTarget? preferred)
     {
         if (SelectedGame() is not { } game) return;
         string source = game.RootPath;
@@ -59,6 +59,13 @@ public partial class MainForm
         string output = form.OutputPath;
         Ps5ImageConversionTarget selected = form.Target;
         bool overwrite = form.Overwrite;
+        string? workspace = ImageWorkspace();
+        statusLabel.Text = "Checking free space...";
+        if (!await ConfirmConversionSpaceAsync(source, output, selected, fromPackage: false, overwrite, workspace))
+        {
+            statusLabel.Text = "Image conversion cancelled.";
+            return;
+        }
         string sourceRoute = isDirectory ? "dump" : Ps5ImageConversionService.DetectSource(source) switch
         {
             Ps5ImageFormat.Exfat => "exFAT",
@@ -76,17 +83,18 @@ public partial class MainForm
         EnqueueTask(PackageTaskTypes.ImageConvert, $"Convert {Path.GetFileName(source)}",
             async (progress, token) =>
             {
+                WorkspaceCleanup.CleanAll(workspace, null, DateTime.UtcNow, log: Logger.Info);
                 var bridge = new Progress<Ps5ImageConversionProgress>(value =>
                     progress.Report(new PackageTaskProgress(value.Stage, 0, 0, value.Completed, value.Total, 0, 0,
                         string.Empty)));
-                await Ps5ImageConversionService.ConvertAsync(source, output, selected, overwrite, bridge, token)
-                    .ConfigureAwait(false);
+                await Ps5ImageConversionService.ConvertAsync(source, output, selected, overwrite, bridge, token,
+                    tempDirectory: workspace).ConfigureAwait(false);
             },
             sourcePath: source, outputPath: output,
             operation: "Convert", sourceFormat: sourceRoute, targetFormat: targetRoute,
             stagePlan: PackageTaskPlans.ConvertImage,
             payload: Payload(("source", source), ("output", output), ("target", selected.ToString()),
-                ("overwrite", overwrite.ToString())),
+                ("overwrite", overwrite.ToString()), ("workspace", workspace ?? string.Empty)),
             onFinished: task =>
             {
                 statusLabel.Text = task.Status == PackageTaskStatus.Completed
