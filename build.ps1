@@ -8,7 +8,7 @@ Set-Location $PSScriptRoot
 
 # Pinned dependency commits. Update these together with the submodule pointers and VERSION.txt.
 $DarkUiCommit = "7df6f4a5b4e4109d684ffcca67466170f5bd8cf0"
-$EngineCommit = "4d7bc421885875049f684a8e83b4a0abb8b1f7b2"
+$EngineCommit = "2ab6d45f2509dc474c347f7f72fa57b921776e3a"
 $DarkUiUrl = "https://github.com/pearlxcore/DarkUI.git"
 $EngineUrl = "https://github.com/pearlxcore/ProsperoPkgTool.git"
 
