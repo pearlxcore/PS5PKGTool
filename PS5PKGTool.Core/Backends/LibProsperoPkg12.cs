@@ -206,10 +206,16 @@ internal static class LibProsperoPkg12
 
         protected override IntPtr LoadUnmanagedDll(string unmanagedDllName)
         {
+            // Some libraries import their native DLL by its full name including the ".dll"
+            // extension (Magick.NET imports "Magick.Native-Q8-x64.dll"); strip a trailing
+            // extension before appending one so both import forms resolve.
+            string plainName = unmanagedDllName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+                ? unmanagedDllName[..^4]
+                : unmanagedDllName;
             foreach (string candidate in new[]
             {
-                Path.Combine(folder, unmanagedDllName + ".dll"),
-                Path.Combine(folder, "runtimes", "win-x64", "native", unmanagedDllName + ".dll"),
+                Path.Combine(folder, plainName + ".dll"),
+                Path.Combine(folder, "runtimes", "win-x64", "native", plainName + ".dll"),
             })
             {
                 if (File.Exists(candidate))

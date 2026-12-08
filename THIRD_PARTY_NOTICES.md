@@ -15,9 +15,12 @@ engine is a clean-room reimplementation validated against independent oracles.
 ## LibProsperoPkg
 
 The alternative package build/validate/extract backend is provided by LibProsperoPkg, loaded from a
-vendored payload at `PS5PKGTool/ThirdParty/LibProsperoPkg12/` (version **1.2.0** - the version the
-PPR-PKG / fpkg-gui builder ships; the newer 2.6.0 regressed the NAPS layout). It is loaded in an
-isolated assembly-load context together with its bundled dependencies: `BCnEncoder.Net 2.3.0`,
+vendored payload at `PS5PKGTool/ThirdParty/LibProsperoPkg12/` (version **1.2.0**, build `a3ee4c1`,
+the engine shipped by the maintained fpkg-gui 0.6.12 lineage; the SvenGDK release line 1.3-2.5 was
+tested and rejected - see `VERSION.txt` in that folder). The 0.6.12 build computes the PlayGo
+GeneralDigests slot over all playgo-named CNT entries (including `playgo-scenario.json`); the
+engine verifier accepts both that and the fixed playgo-chunk/hash-table/ficm order. It is loaded
+in an isolated assembly-load context together with its bundled dependencies: `BCnEncoder.Net 2.3.0`,
 `CommunityToolkit.HighPerformance 8.4.0`, `Magick.NET 14.15.0` (managed + its
 `runtimes/win-x64/native/Magick.Native-Q8-x64.dll`), and `libScePubTools.dll`.
 

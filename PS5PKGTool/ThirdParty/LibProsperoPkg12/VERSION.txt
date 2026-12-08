@@ -3,19 +3,27 @@ Copyright (c) SvenGDK 2026
 Licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later).
 See LICENSE and NOTICE in this folder.
 
-This is the LibProsperoPkg version the working PPR-PKG builder (LibProsperoPkg.Gui 0.6.4,
-shipped as fpkg-gui-0.6.5) uses. The newer 2.6.0 regressed the NAPS u2c layout (single-byte
-base) and cannot build real titles, so PS5PKGTool loads this 1.2.0 build instead.
+This is the LibProsperoPkg build the maintained fpkg-gui lineage ships as of fpkg-gui 0.6.12
+(Drakmor's fork; ProductVersion 1.2.0+a3ee4c1a6c37c6689717416c4962fa544e063e2c). It keeps the
+same public API as the previously vendored fpkg-gui 0.6.5 build (1.2.0+5d759d9) and adds native
+DRM options, PlayGo language chunks, UCP repair and Unreal-runtime exclusion. The SvenGDK
+release line 1.3 through 2.5 was tested and rejected: it breaks this app's reflection adapter,
+writes package formats the app's engine cannot decode, and cannot build files over ~2 GiB.
+
+The 0.6.12 build writes the PlayGo GeneralDigests slot (CNT entry 0x0080, slot 0xE0) over all
+playgo-named CNT entries in table order - including playgo-scenario.json (id 0x3000) - instead of
+the fixed playgo-chunk/playgo-hash-table/playgo-ficm id order. The engine verifier accepts both
+conventions (ProsperoPackageContent.VerifyGeneral), so packages from either lineage verify.
 
 Loaded in an isolated AssemblyLoadContext (PS5PKGTool.Core/Backends/LibProsperoPkg12*.cs) so its
 dependencies do not clash with the engine assemblies in the default context.
 
 Files:
-  LibProsperoPkg.dll                     1.2.0 (net9.0)
+  LibProsperoPkg.dll                     1.2.0+a3ee4c1 (net9.0, win-x64)
   BCnEncoder.dll                         BCnEncoder.Net 2.3.0
   CommunityToolkit.HighPerformance.dll   8.4.0
   Magick.NET-Q8-AnyCPU.dll / Magick.NET.Core.dll   Magick.NET 14.15.0
   libScePubTools.dll                     (publisher-tools backend, loaded on demand)
   runtimes/win-x64/native/Magick.Native-Q8-x64.dll
 
-SHA-256 (LibProsperoPkg.dll): D04D8660FDB0047386C94F727EEC32413334353329CC9C18CE8FC7DD92D3C271
+SHA-256 (LibProsperoPkg.dll): 7E6A55F4B331BC30DEC31D56C35C0A7368BDFE1ABE23B6E86324E0688AB8F32A
