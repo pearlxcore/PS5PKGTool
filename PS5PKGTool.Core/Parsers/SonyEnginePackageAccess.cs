@@ -20,12 +20,14 @@ internal sealed class SonyEnginePackageAccess : IDisposable
     private ProsperoFileBackedPackage? _fileBacked;
     private string? _decodeError;
     private bool _decodeUnsupported;
-    private bool _decodeAttempted;
+    private volatile bool _decodeAttempted;
     private bool _disposed;
     private bool _usedFileBacked;
     private int _openMounts;
     private bool _releasePending;
+    private readonly object _decodeGate = new();
     private readonly object _mountGate = new();
+    private readonly object _fileBackedIoGate = new();
 
     private SonyEnginePackageAccess(string packagePath, ProsperoPackageInspection inspection, string? passcode,
         string? contentId, string? referencePackagePath = null)
@@ -85,37 +87,71 @@ internal sealed class SonyEnginePackageAccess : IDisposable
     private void EnsureDecoded()
     {
         if (_decodeAttempted) return;
-        _decodeAttempted = true;
+        lock (_decodeGate)
+        {
+            if (_decodeAttempted) return;
+            lock (_mountGate)
+                ObjectDisposedException.ThrowIf(_disposed, this);
 
-        ProsperoFihHeader? fih = Inspection.Fih;
-        bool isDebug = Inspection.Kind is ProsperoPackageKind.FinalizedDebug or ProsperoPackageKind.FinalizedPatchDebug;
-        if (fih is null || fih.PfsSize == 0 || !isDebug)
-        {
-            _entries = [];
-            return;
-        }
+            ProsperoFihHeader? fih = Inspection.Fih;
+            bool isDebug = Inspection.Kind is ProsperoPackageKind.FinalizedDebug or ProsperoPackageKind.FinalizedPatchDebug;
+            if (fih is null || fih.PfsSize == 0 || !isDebug)
+            {
+                _entries = [];
+                _decodeAttempted = true;
+                return;
+            }
 
-        try
-        {
-            string? passcode = _passcode.Length == 0 ? null : _passcode;
-            if (ProsperoPackageContent.RequiresFileBacked(PackagePath, passcode))
+            try
             {
-                _usedFileBacked = true;
-                _fileBacked = ProsperoPackageContent.ReadFileBacked(PackagePath, passcode, false,
-                    _referencePackagePath);
-                _entries = _fileBacked.Entries;
+                string? passcode = _passcode.Length == 0 ? null : _passcode;
+                if (ProsperoPackageContent.RequiresFileBacked(PackagePath, passcode))
+                {
+                    ProsperoFileBackedPackage fileBacked = ProsperoPackageContent.ReadFileBacked(
+                        PackagePath, passcode, false, _referencePackagePath);
+                    bool disposedDuringDecode = false;
+                    lock (_mountGate)
+                    {
+                        if (_disposed)
+                        {
+                            disposedDuringDecode = true;
+                        }
+                        else
+                        {
+                            _usedFileBacked = true;
+                            _fileBacked = fileBacked;
+                        }
+                    }
+                    if (disposedDuringDecode)
+                    {
+                        fileBacked.Dispose();
+                        throw new ObjectDisposedException(nameof(SonyEnginePackageAccess));
+                    }
+                    _entries = fileBacked.Entries;
+                }
+                else
+                {
+                    ProsperoDecodedPackage decoded = ProsperoPackageContent.Read(
+                        PackagePath, passcode, _referencePackagePath);
+                    lock (_mountGate)
+                        ObjectDisposedException.ThrowIf(_disposed, this);
+                    _decoded = decoded;
+                    _entries = ProsperoInnerPfsReader.Enumerate(decoded.Mount);
+                }
             }
-            else
+            catch (Exception ex) when (ex is not OperationCanceledException and not ObjectDisposedException)
             {
-                _decoded = ProsperoPackageContent.Read(PackagePath, passcode, _referencePackagePath);
-                _entries = ProsperoInnerPfsReader.Enumerate(_decoded.Mount);
+                _entries = [];
+                _decodeError = ex.Message;
+                _decodeUnsupported = ProsperoErrorInfo.IsUnsupported(ex);
             }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _entries = [];
-            _decodeError = ex.Message;
-            _decodeUnsupported = ProsperoErrorInfo.IsUnsupported(ex);
+            finally
+            {
+                // Publish _decodeAttempted only after _entries (and any _decodeError) are populated,
+                // so concurrent readers waiting on _decodeGate never observe a null _entries list.
+                if (_entries is not null)
+                    _decodeAttempted = true;
+            }
         }
     }
 
@@ -313,23 +349,29 @@ internal sealed class SonyEnginePackageAccess : IDisposable
         EnsureDecoded();
         if (_decodeError is not null)
             throw new InvalidDataException($"Package contents could not be decoded: {_decodeError}");
-        Stream inner;
-        if (_fileBacked is not null)
+        if (_decoded is { } decoded)
         {
-            inner = _fileBacked.OpenMount();
-        }
-        else if (_usedFileBacked)
-        {
-            _fileBacked = ReopenFileBacked();
-            inner = _fileBacked.OpenMount();
-        }
-        else
-        {
-            inner = new MemoryStream(_decoded!.Mount, writable: false);
+            lock (_mountGate)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                _openMounts++;
+            }
+            return new MountLease(new MemoryStream(decoded.Mount, writable: false), OnMountClosed, ioGate: null);
         }
 
-        Interlocked.Increment(ref _openMounts);
-        return new MountLease(inner, OnMountClosed);
+        Stream inner;
+        lock (_mountGate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _releasePending = false;
+            if (_fileBacked is null && _usedFileBacked)
+                _fileBacked = ReopenFileBacked();
+            if (_fileBacked is null)
+                throw new InvalidDataException("The decoded package mount is unavailable.");
+            inner = _fileBacked.OpenMount();
+            _openMounts++;
+        }
+        return new MountLease(inner, OnMountClosed, _fileBackedIoGate);
     }
 
     private ProsperoFileBackedPackage ReopenFileBacked() =>
@@ -338,15 +380,15 @@ internal sealed class SonyEnginePackageAccess : IDisposable
 
     private void OnMountClosed()
     {
-        if (Interlocked.Decrement(ref _openMounts) != 0) return;
+        ProsperoFileBackedPackage? fileBacked = null;
         lock (_mountGate)
         {
-            if (_openMounts != 0 || !_releasePending) return;
+            if (--_openMounts != 0 || !_releasePending) return;
             _releasePending = false;
-            ProsperoFileBackedPackage? fileBacked = _fileBacked;
+            fileBacked = _fileBacked;
             _fileBacked = null;
-            fileBacked?.Dispose();
         }
+        fileBacked?.Dispose();
     }
 
     /// <summary>
@@ -356,6 +398,7 @@ internal sealed class SonyEnginePackageAccess : IDisposable
     /// </summary>
     public void ReleaseHandles()
     {
+        ProsperoFileBackedPackage? fileBacked = null;
         lock (_mountGate)
         {
             if (_openMounts > 0)
@@ -364,10 +407,10 @@ internal sealed class SonyEnginePackageAccess : IDisposable
                 return;
             }
 
-            ProsperoFileBackedPackage? fileBacked = _fileBacked;
+            fileBacked = _fileBacked;
             _fileBacked = null;
-            fileBacked?.Dispose();
         }
+        fileBacked?.Dispose();
     }
 
     private static string Normalize(string path)
@@ -380,9 +423,15 @@ internal sealed class SonyEnginePackageAccess : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-        _fileBacked?.Dispose();
+        ProsperoFileBackedPackage? fileBacked;
+        lock (_mountGate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            fileBacked = _fileBacked;
+            _fileBacked = null;
+        }
+        fileBacked?.Dispose();
         GC.SuppressFinalize(this);
     }
 
@@ -394,12 +443,14 @@ internal sealed class SonyEnginePackageAccess : IDisposable
     {
         private readonly Stream _inner;
         private readonly Action _onDispose;
+        private readonly object? _ioGate;
         private bool _disposed;
 
-        public MountLease(Stream inner, Action onDispose)
+        public MountLease(Stream inner, Action onDispose, object? ioGate)
         {
             _inner = inner;
             _onDispose = onDispose;
+            _ioGate = ioGate;
         }
 
         public override bool CanRead => _inner.CanRead;
@@ -408,8 +459,16 @@ internal sealed class SonyEnginePackageAccess : IDisposable
         public override long Length => _inner.Length;
         public override long Position { get => _inner.Position; set => _inner.Position = value; }
         public override void Flush() => _inner.Flush();
-        public override int Read(byte[] buffer, int offset, int count) => _inner.Read(buffer, offset, count);
-        public override int Read(Span<byte> buffer) => _inner.Read(buffer);
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (_ioGate is null) return _inner.Read(buffer, offset, count);
+            lock (_ioGate) return _inner.Read(buffer, offset, count);
+        }
+        public override int Read(Span<byte> buffer)
+        {
+            if (_ioGate is null) return _inner.Read(buffer);
+            lock (_ioGate) return _inner.Read(buffer);
+        }
         public override long Seek(long offset, SeekOrigin origin) => _inner.Seek(offset, origin);
         public override void SetLength(long value) => _inner.SetLength(value);
         public override void Write(byte[] buffer, int offset, int count) => _inner.Write(buffer, offset, count);
