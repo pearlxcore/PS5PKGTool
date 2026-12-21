@@ -104,6 +104,7 @@ public partial class MainForm : DarkForm
         InitializeImageBuildLists();
         InitializeCenteredImageTabs();
         ApplyDefaultCredentials();
+        InitializeDragDrop();
         _pendingExternalPath = externalPath;
     }
 
@@ -2429,7 +2430,17 @@ public partial class MainForm : DarkForm
         catch (Exception) { }
 
         if (paths.Count > 0)
-            listFiles.DoDragDrop(new DataObject(DataFormats.FileDrop, paths.ToArray()), DragDropEffects.Copy);
+        {
+            _isInternalFileDrag = true;
+            try
+            {
+                listFiles.DoDragDrop(new DataObject(DataFormats.FileDrop, paths.ToArray()), DragDropEffects.Copy);
+            }
+            finally
+            {
+                _isInternalFileDrag = false;
+            }
+        }
     }
 
     private void AddFileListItem(string name, string type, string path, string size, string origin,
@@ -3472,6 +3483,7 @@ public partial class MainForm : DarkForm
 
     private void MainForm_FormClosing(object? sender, FormClosingEventArgs e)
     {
+        ShutdownDragDrop();
         ShutdownTaskQueue();
         ShutdownLog();
         CaptureLibraryColumnLayout();
