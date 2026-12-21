@@ -445,31 +445,48 @@ public partial class MainForm : DarkForm
     {
         folderBrowserDialog.Description = "Select a PS5 library folder";
         if (folderBrowserDialog.ShowDialog(this) != DialogResult.OK) return;
-        string selected = folderBrowserDialog.SelectedPath;
-        if (!_settings.LibraryFolders.Contains(selected, StringComparer.OrdinalIgnoreCase))
-        {
-            _settings.LibraryFolders.Add(selected);
-            _stateStore.SaveSettings(_settings);
-        }
-        AddRecentFolder(selected);
-        await ScanAsync(ScanRoots(), merge: false);
+        await AddLibraryFolderAsync(folderBrowserDialog.SelectedPath);
     }
 
     private async void OpenDump_Click(object? sender, EventArgs e)
     {
         folderBrowserDialog.Description = "Select the root of an unpacked PS5 game dump";
         if (folderBrowserDialog.ShowDialog(this) != DialogResult.OK) return;
-        AddRecentFolder(folderBrowserDialog.SelectedPath);
-        RememberManualSource(folderBrowserDialog.SelectedPath);
-        await ScanAsync([folderBrowserDialog.SelectedPath], merge: true);
+        await OpenManualSourceAsync(folderBrowserDialog.SelectedPath);
     }
 
     private async void OpenPackage_Click(object? sender, EventArgs e)
     {
         if (packageOpenDialog.ShowDialog(this) != DialogResult.OK) return;
-        AddRecentFolder(packageOpenDialog.FileName);
-        RememberManualSource(packageOpenDialog.FileName);
-        await ScanAsync([packageOpenDialog.FileName], merge: true);
+        await OpenManualSourceAsync(packageOpenDialog.FileName);
+    }
+
+    private async Task AddLibraryFolderAsync(string folder)
+    {
+        RegisterLibraryFolder(folder);
+        await ScanAsync(ScanRoots(), merge: false);
+    }
+
+    private async Task OpenManualSourceAsync(string path)
+    {
+        RegisterManualSource(path);
+        await ScanAsync([path], merge: true);
+    }
+
+    private void RegisterLibraryFolder(string folder)
+    {
+        if (!_settings.LibraryFolders.Contains(folder, StringComparer.OrdinalIgnoreCase))
+        {
+            _settings.LibraryFolders.Add(folder);
+            SaveSettingsQuietly();
+        }
+        AddRecentFolder(folder);
+    }
+
+    private void RegisterManualSource(string path)
+    {
+        AddRecentFolder(path);
+        RememberManualSource(path);
     }
 
     private async void Refresh_Click(object? sender, EventArgs e)
