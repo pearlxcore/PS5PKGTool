@@ -62,7 +62,7 @@ Every long action runs on the Tasks tab; the form only queues work and reports p
 
 - Read, verify, and extract debug PS5 packages (FPKG), including inner PFS browsing, trophies, activities, and PlayGo data.
 - Build a debug package from an unpacked dump or directly from an image. The Content ID is read from the source automatically and the passcode is configurable; an optional seed gives byte reproducible output.
-- Choose the builder: `LibProsperoPkg` (the default) or `ProsperoPkgTool`, the app's own internal FPKG builder, which is an alternative to LibProsperoPkg and is still experimental.
+- Choose the builder: `LibProsperoPkg 1.2.0` (the default), `LibProsperoPkg 3.0` (kstuff-ng packages; always signs programs and injects right.sprx, packs with a single Compress switch, and has no SDK, DRM, PlayGo, seed or working-directory options), or `ProsperoPkgTool`, the app's own internal FPKG builder, which is an alternative to LibProsperoPkg and is still experimental.
 - Build settings include inner compression (Auto - Kraken where it helps, Kraken forced, or Uncompressed), Kraken level and thread count, PlayGo chunk count (default 1), an SDK version override, and an optional working directory. Package type is APP; AC (additional content) is not supported yet.
 - Convert a debug package to exFAT, FFPKG, or FFPFSC.
 - Patch (LIH) packages are delta layers: extracting one requires the matching debug base package. The app uses the same content ID to find a matching library base or beside the patch, and asks for it when needed. Large patches are reconstructed block-by-block from the base and patch instead of being loaded whole in memory.

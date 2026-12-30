@@ -14,4 +14,8 @@ public sealed record BackendCapabilities(
     bool SupportsSeed,
     bool SupportsCompressionKnobs,
     bool SupportsRightSprxToggle,
-    bool SupportsPlayGoChunks);
+    bool SupportsPlayGoChunks,
+    bool SupportsKrakenKnobs = true,
+    bool SupportsSdkOverride = true,
+    bool SupportsDrmOverride = true,
+    bool SupportsFakeSignToggle = true);

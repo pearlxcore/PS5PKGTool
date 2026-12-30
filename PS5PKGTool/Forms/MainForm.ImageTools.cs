@@ -388,31 +388,37 @@ public partial class MainForm
         // Controls a backend does not implement are disabled rather than left editable-but-ignored, so
         // the UI never implies an option was honoured when the library never receives it.
         IPackageBackend backend = SelectedBackend();
-        bool lpp = showDebug && backend.Id == BackendRegistry.LppId;
-        cboImageCompression.Enabled = true;
-        cboImageKrakenLevel.Enabled = true;
-        nudImageKrakenThreads.Enabled = true;
-        nudImagePlayGoChunks.Enabled = true;
-        chkImageDeterministic.Enabled = true;
-        // LibProsperoPkg 1.2.0 receives neither a fake-sign nor an inject-right.sprx option.
-        chkImageFakeSign.Enabled = !lpp;
-        chkImageRightSprx.Enabled = !lpp;
+        BackendCapabilities capabilities = backend.Capabilities;
+        cboImageCompression.Enabled = capabilities.SupportsCompressionKnobs;
+        cboImageKrakenLevel.Enabled = capabilities.SupportsKrakenKnobs;
+        nudImageKrakenThreads.Enabled = capabilities.SupportsKrakenKnobs;
+        nudImagePlayGoChunks.Enabled = capabilities.SupportsPlayGoChunks;
+        chkImageDeterministic.Enabled = capabilities.SupportsSeed;
+        chkImageFakeSign.Enabled = capabilities.SupportsFakeSignToggle;
+        chkImageRightSprx.Enabled = capabilities.SupportsRightSprxToggle;
+        cboImageSdk.Enabled = capabilities.SupportsSdkOverride;
+        cboImageDrm.Enabled = capabilities.SupportsDrmOverride;
         if (showDebug)
         {
             string compression = cboImageCompression.SelectedIndex switch { 1 => "Kraken", 2 => "stored", _ => "auto" };
-            string drm = "DRM " + (cboImageDrm.SelectedItem?.ToString() ?? "Upgradable");
-            string sdk = cboImageSdk.SelectedIndex <= 0 ? "SDK auto" : "SDK " + cboImageSdk.SelectedItem;
-            string summary = $"{backend.DisplayName} · {compression} · {drm} · {sdk}";
+            string summary = $"{backend.DisplayName} · {compression}";
+            if (capabilities.SupportsDrmOverride)
+                summary += " · DRM " + (cboImageDrm.SelectedItem?.ToString() ?? "Upgradable");
+            if (capabilities.SupportsSdkOverride)
+                summary += cboImageSdk.SelectedIndex <= 0 ? " · SDK auto" : " · SDK " + cboImageSdk.SelectedItem;
             bool imageSource = !_imageSourceIsPackage && !Directory.Exists(_imageSourcePath ?? string.Empty);
             if (imageSource)
             {
-                summary += lpp
-                    ? " · image source: extracted to the working directory, then built"
-                    : " · image source: built directly (no extract)";
+                summary += capabilities.BuildFromImage
+                    ? " · image source: built directly (no extract)"
+                    : " · image source: extracted to the working directory, then built";
             }
-            if (lpp)
+            if (backend.Id == BackendRegistry.LppId)
                 summary += " · LibProsperoPkg applies SDK, DRM, compression, Kraken, PlayGo and working directory; it does " +
                     "not receive fake-sign or right.sprx, and Auto and Kraken (force) give the same result.";
+            else if (backend.Id == BackendRegistry.Lpp30Id)
+                summary += " · LibProsperoPkg 3.0 packs with Compress (auto and Kraken act the same), always signs " +
+                    "programs and injects right.sprx, and has no SDK, DRM, PlayGo or seed options.";
             lblImageStatus.Text = summary;
         }
 
@@ -1099,6 +1105,8 @@ public partial class MainForm
             ApplyImageOptions(saved);
         else if (backend.Id == BackendRegistry.LppId)
             ApplyLppDefaults();
+        else if (backend.Id == BackendRegistry.Lpp30Id)
+            ApplyLpp30Defaults();
         else
             ApplyPptDefaults();
         _imageOptionsBackend = backend.Id;
@@ -1163,6 +1171,19 @@ public partial class MainForm
             cboImageSdk.SelectedIndex = 0;                          // Auto (from source)
         chkImageRightSprx.Checked = true;
         chkImageDeterministic.Checked = true;
+    }
+
+    /// <summary>LibProsperoPkg 3.0 defaults: packed (Compress on); the removed knobs are disabled.</summary>
+    private void ApplyLpp30Defaults()
+    {
+        cboImageCompression.SelectedIndex = 0;                      // Automatic (packed)
+        cboImageKrakenLevel.SelectedIndex = IndexOfKrakenLevel(7);
+        nudImageKrakenThreads.Value = Math.Clamp(0, nudImageKrakenThreads.Minimum, nudImageKrakenThreads.Maximum);
+        nudImagePlayGoChunks.Value = Math.Clamp(1, nudImagePlayGoChunks.Minimum, nudImagePlayGoChunks.Maximum);
+        if (cboImageSdk.Items.Count > 0)
+            cboImageSdk.SelectedIndex = 0;                          // Auto (from source)
+        chkImageRightSprx.Checked = true;
+        chkImageDeterministic.Checked = false;
     }
 
     private void chkImageAdvancedOptions_CheckedChanged(object? sender, EventArgs e) => UpdateImageOptionVisibility();
@@ -1266,7 +1287,7 @@ public partial class MainForm
             operation: "Build package", sourceFormat: ImageFormatLabel(source), targetFormat: "FPKG",
             targetQualifier: backend.DisplayName,
             stagePlan: PackageTaskPlans.BuildPackageFor(source,
-                backend.Id == BackendRegistry.LppId && !Directory.Exists(source)),
+                !backend.Capabilities.BuildFromImage && !Directory.Exists(source)),
             payload: Payload(("source", source), ("output", output), ("contentId", contentId),
                 ("backend", backend.Id),
                 ("passcode", passcode), ("overwrite", overwrite.ToString()),
@@ -1335,11 +1356,13 @@ public partial class MainForm
         bool isDirectory = Directory.Exists(source);
         // LibProsperoPkg builds only from a folder, so an image source is extracted to a staging tree
         // first when that backend is selected. ProsperoPkgTool reads the image directly (no extract).
-        bool stageFromImage = !isDirectory && backend.Id == BackendRegistry.LppId;
+        bool stageFromImage = !isDirectory && !backend.Capabilities.BuildFromImage;
         IPackageBackend effective = isDirectory || stageFromImage ? backend : BackendRegistry.Get(BackendRegistry.PptId);
-        if (effective.Id == BackendRegistry.LppId && !settings.InjectRightSprx)
+        if (!effective.Capabilities.SupportsRightSprxToggle && !settings.InjectRightSprx)
         {
-            Logger.Info("LibProsperoPkg 1.2.0 has no inject-right.sprx toggle; the source right.sprx is kept as-is.");
+            Logger.Info(effective.Id == BackendRegistry.Lpp30Id
+                ? "LibProsperoPkg 3.0 always injects the publishing-tools right.sprx; the source file is ignored."
+                : "LibProsperoPkg 1.2.0 has no inject-right.sprx toggle; the source right.sprx is kept as-is.");
         }
 
         string? staging = null;
@@ -1392,7 +1415,8 @@ public partial class MainForm
             {
                 await BuildAsync().ConfigureAwait(false);
             }
-            catch (BackendNotSupportedException ex) when (effective.Id == BackendRegistry.LppId)
+            catch (BackendNotSupportedException ex) when (effective.Id == BackendRegistry.LppId ||
+                                                          effective.Id == BackendRegistry.Lpp30Id)
             {
                 // LibProsperoPkg can still fail to lay out an input; fall back to ProsperoPkgTool
                 // automatically instead of making the user switch builders by hand.

@@ -8,11 +8,13 @@ public static class BackendRegistry
 {
     public const string PptId = PptBackend.BackendId;
     public const string LppId = LppBackend.BackendId;
+    public const string Lpp30Id = Lpp30Backend.BackendId;
     public const string DefaultId = LppId;
 
     public static IReadOnlyList<IPackageBackend> All { get; } =
     [
         new LppBackend(),
+        new Lpp30Backend(),
         new PptBackend(),
     ];
 

@@ -31,6 +31,17 @@ Because LibProsperoPkg is GPL-3.0-or-later and PS5 PKG Tool links it, the combin
 distributed under the GPL-3.0 (see `LICENSE`). The full license text ships at
 `PS5PKGTool/ThirdParty/LibProsperoPkg12/LICENSE`.
 
+### LibProsperoPkg 3.0
+
+A second, opt-in LibProsperoPkg backend ("LibProsperoPkg 3.0") uses the vendored 3.0 release
+from https://github.com/SvenGDK/LibProsperoPKG/releases/tag/v3.0 (commit `3da91e0`,
+`PS5PKGTool/ThirdParty/LibProsperoPkg30/`, no external dependencies). It builds kstuff-ng
+fake-signed packages and has its own backend capabilities (no inner-compression knobs, seed,
+SDK override, PlayGo chunk count, temporary directory or DRM override). Loaded in a separate
+isolated assembly-load context because both builds share the `LibProsperoPkg` assembly name.
+The full license and notice text ship at `PS5PKGTool/ThirdParty/LibProsperoPkg30/LICENSE` and
+`NOTICE`.
+
 ## UFS2Tool
 
 The `PS5PKGTool.Ufs2` filesystem implementation is based on

@@ -1,0 +1,32 @@
+LibProsperoPkg 3.0.0 (self-contained; no other dependencies)
+Copyright (c) SvenGDK 2026
+Licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later).
+See LICENSE and NOTICE in this folder.
+
+LibProsperoPkg 3.0, release tag v3.0 (commit 3da91e0), ProductVersion
+3.0.0+f495686d03064749bb41ae3b101eb0d27358c7ab, built from
+https://github.com/SvenGDK/LibProsperoPKG/releases/tag/v3.0 (win-x64 library archive).
+Targets net10.0/win-x64 and has no external package dependencies (no Magick, no
+BCnEncoder, no native Oodle library).
+
+This is a ground-up 3.0 rewrite whose builder emits kstuff-ng fake-signed packages
+(plaintext inner image, license files, always-signed programs). The 1.2-lineage
+options were removed: no inner-compression/Kraken level/threads, no seed or
+deterministic build, no SDK override, no PlayGo chunk count, no temp directory and
+no DRM override option; packing is a single Compress switch. Build, validation and
+extraction now offer progress and cancellation.
+
+Kept alongside the older fpkg-gui 0.6.12 build in ThirdParty/LibProsperoPkg12.
+Both assemblies share the simple name LibProsperoPkg, so each is loaded in its own
+isolated AssemblyLoadContext (PS5PKGTool.Core/Backends/LibProsperoPkg30.cs).
+
+The engine reader accepts this release's container padding: LibProsperoPkg 3.0
+aligns the embedded CNT segment to 128 KiB (0x20000), so ProsperoPackageReader
+derives the trailing SI ZIP offset on 64 KiB boundaries when the first candidate
+is not a ZIP local-file header.
+
+Files:
+  LibProsperoPkg.dll   3.0.0+f495686d (net10.0, win-x64)
+  LICENSE / NOTICE
+
+SHA-256 (LibProsperoPkg.dll): 41CBEEFFF6118F7595126C65B5846A1FFD868B74DB02DF3936F5ABDF8889054A
