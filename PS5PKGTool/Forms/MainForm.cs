@@ -444,34 +444,44 @@ public partial class MainForm : DarkForm
 
     private async void AddFolder_Click(object? sender, EventArgs e)
     {
-        folderBrowserDialog.Description = "Select a PS5 library folder";
-        if (folderBrowserDialog.ShowDialog(this) != DialogResult.OK) return;
-        await AddLibraryFolderAsync(folderBrowserDialog.SelectedPath);
+        string[]? folders = PickFolders("Select one or more PS5 library folders");
+        if (folders is null) return;
+        foreach (string folder in folders)
+            RegisterLibraryFolder(folder);
+        await ScanAsync(ScanRoots(), merge: false);
     }
 
     private async void OpenDump_Click(object? sender, EventArgs e)
     {
-        folderBrowserDialog.Description = "Select the root of an unpacked PS5 game dump";
-        if (folderBrowserDialog.ShowDialog(this) != DialogResult.OK) return;
-        await OpenManualSourceAsync(folderBrowserDialog.SelectedPath);
+        string[]? folders = PickFolders("Select the root of one or more unpacked PS5 game dumps");
+        if (folders is null) return;
+        foreach (string folder in folders)
+            RegisterManualSource(folder);
+        await ScanAsync(folders, merge: true);
     }
 
     private async void OpenPackage_Click(object? sender, EventArgs e)
     {
         if (packageOpenDialog.ShowDialog(this) != DialogResult.OK) return;
-        await OpenManualSourceAsync(packageOpenDialog.FileName);
+        string[] files = packageOpenDialog.FileNames;
+        foreach (string file in files)
+            RegisterManualSource(file);
+        await ScanAsync(files, merge: true);
     }
 
-    private async Task AddLibraryFolderAsync(string folder)
+    /// <summary>Shows the shared folder picker in multi-select mode and returns the chosen paths.</summary>
+    private string[]? PickFolders(string description)
     {
-        RegisterLibraryFolder(folder);
-        await ScanAsync(ScanRoots(), merge: false);
-    }
-
-    private async Task OpenManualSourceAsync(string path)
-    {
-        RegisterManualSource(path);
-        await ScanAsync([path], merge: true);
+        folderBrowserDialog.Description = description;
+        folderBrowserDialog.Multiselect = true;
+        try
+        {
+            return folderBrowserDialog.ShowDialog(this) == DialogResult.OK ? folderBrowserDialog.SelectedPaths : null;
+        }
+        finally
+        {
+            folderBrowserDialog.Multiselect = false;
+        }
     }
 
     private void RegisterLibraryFolder(string folder)
